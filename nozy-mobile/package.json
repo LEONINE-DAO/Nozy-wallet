@@ -48,7 +48,12 @@
     "typescript": "^5.3.3"
   },
   "overrides": {
-    "tar": ">=7.5.21",
+    "tar": ">=8.0.0",
+    "terser": ">=5.51.3",
+    "ws@6": "6.2.7",
+    "ws@7": "7.5.14",
+    "cross-spawn@6": "6.0.7",
+    "minimatch@11": "11.0.10",
     "shell-quote": ">=1.11.0",
     "source-map-js": "1.2.2",
     "compression": ">=1.8.2",
@@ -66,7 +71,7 @@
     "deepmerge": "4.1.2",
     "baseline-browser-mapping": ">=2.11.0",
     "decode-uri-component": ">=0.5.1",
-    "glob@10": "14.0.5",
+    "glob@10": "14.0.6",
     "minimatch@9": "11.0.5",
     "braces": "$braces",
     "node-forge": "$node-forge",
