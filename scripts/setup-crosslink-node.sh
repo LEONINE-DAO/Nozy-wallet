@@ -2,10 +2,14 @@
 # Install + start Crosslink zebrad as a systemd --user service (background, Restart=always).
 set -euo pipefail
 
+# v13 is past end of support. Export CROSSLINK_ZEBRAD to the v17_rc1 (or newer) binary
+# before re-running this script. Re-running restarts zebrad-crosslink.service.
 ZEBRAD_GUI="/home/lowo/projects/crosslink-monolith-v13/zebra-crosslink/target/release/zebrad"
 ZEBRAD_HEADLESS="/home/lowo/zebra-crosslink/zebrad-headless"
-# Prefer headless binary (no viz_gui) for background service.
-if [[ -x "$ZEBRAD_HEADLESS" ]]; then
+# Prefer an explicit v17+ binary, then the headless binary, then the old GUI build.
+if [[ -n "${CROSSLINK_ZEBRAD:-}" && -x "$CROSSLINK_ZEBRAD" ]]; then
+  ZEBRAD="$CROSSLINK_ZEBRAD"
+elif [[ -x "$ZEBRAD_HEADLESS" ]]; then
   ZEBRAD="$ZEBRAD_HEADLESS"
 elif [[ -x "$ZEBRAD_GUI" ]]; then
   ZEBRAD="$ZEBRAD_GUI"
@@ -15,6 +19,12 @@ else
   echo "Missing zebrad binary" >&2
   exit 1
 fi
+case "$ZEBRAD" in
+  *v13*|*season1*)
+    echo "WARNING: $ZEBRAD looks like a v13 build. v16 stops after PoW height 164184."
+    echo "  Export CROSSLINK_ZEBRAD to the v17_rc1 binary before relying on this service."
+    ;;
+esac
 CONF_DIR="/home/lowo/zebra-crosslink"
 CONF="$CONF_DIR/zebrad.toml"
 CACHE_DIR="$CONF_DIR/cache"

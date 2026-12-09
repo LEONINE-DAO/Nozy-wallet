@@ -1,15 +1,15 @@
-# Reuse the WSL Crosslink wallet (secret.seed) in the Windows monolith GUI (v15).
+# Reuse the WSL Crosslink wallet (secret.seed) in the Windows monolith GUI (v20).
 # Run from repo root:  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-crosslink-gui-windows.ps1
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 
 $ToolDir = Join-Path $RepoRoot "tools\crosslink"
-$GuiExe = Join-Path $ToolDir "zebrad_v15_win32.exe"
+$GuiExe = Join-Path $ToolDir "zebra-crosslink_v20_win32.exe"
 $SeedStaging = Join-Path $ToolDir "secret.seed.from-wsl"
-$FeatureNetCacheName = "crosslink_featurenet_20260929_staking3d"
+$FeatureNetCacheName = "crosslink_featurenet_20261001"
 $WslSeed = "/home/lowo/zebra-crosslink/cache/zebra_crosslink_workshop_season_one_v3_ehtedht_cache_delete_me/secret.seed"
-$GuiUrl = "https://github.com/ShieldedLabs/crosslink_monolith/releases/download/v15/zebrad_v15_win32.exe"
+$GuiUrl = "https://github.com/ShieldedLabs/crosslink_monolith/releases/download/v20/zebra-crosslink_v20_win32.exe"
 
 Write-Host "== Crosslink GUI setup (reuse WSL wallet) ==" -ForegroundColor Cyan
 
@@ -29,7 +29,7 @@ if ($seedLen -ne 32) {
 Write-Host "  Staged: $SeedStaging ($seedLen bytes)"
 
 # 3) Download GUI if missing.
-Write-Host "`n[3/5] Ensuring Windows GUI v15..."
+Write-Host "`n[3/5] Ensuring Windows GUI v20..."
 if (-not (Test-Path $GuiExe)) {
     Write-Host "  Downloading $GuiUrl ..."
     Invoke-WebRequest -Uri $GuiUrl -OutFile $GuiExe
@@ -51,18 +51,19 @@ if ($existing.Count -eq 0) {
     exit 1
 }
 
-# v15 Feature Net cache. A differently named sibling is a fresh wallet — do not install the seed there.
+# v20 renamed the chain folder and moved secret.seed out of it. Do not put the seed back in the chain folder.
 $named = Get-ChildItem $ZebraCacheRoot -Recurse -Directory -Filter $FeatureNetCacheName -ErrorAction SilentlyContinue |
     Select-Object -First 1
 if (-not $named) {
     Write-Host "  No '$FeatureNetCacheName' cache yet." -ForegroundColor Yellow
-    Write-Host "  If v15 created a similarly named folder, stop the GUI, back it up, and rename that folder to:"
+    Write-Host "  If a launch created a similarly named folder, stop the GUI, back it up, and rename that folder to:"
     Write-Host "    $FeatureNetCacheName"
     Write-Host "  Then re-run this script. Do not copy a new cache over the old one."
     exit 1
 }
 $targetDir = $named.FullName
-$targetSeed = Join-Path $targetDir "secret.seed"
+$targetSeed = Join-Path $env:LOCALAPPDATA "crosslink\crosslink_featurenet_20261001\secret.seed"
+New-Item -ItemType Directory -Force -Path (Split-Path $targetSeed) | Out-Null
 if (Test-Path $targetSeed) {
     Copy-Item $targetSeed (Join-Path $ToolDir "secret.seed.backup-before-overwrite") -Force
     Write-Host "  Backed up existing GUI secret.seed"
@@ -88,7 +89,7 @@ Nozy still points at Crosslink RPC. After GUI is up, set:
 
 $GuiConfig = Join-Path $env:LOCALAPPDATA "zebra\zebrad-crosslink-gui.toml"
 if (-not (Test-Path $GuiConfig)) {
-    throw "Missing $GuiConfig — refusing to start v15 without it (that creates a new cache)."
+    throw "Missing $GuiConfig — refusing to start v20 without it (that creates a new cache)."
 }
 Start-Process -FilePath $GuiExe -ArgumentList @("-c", $GuiConfig)
 Write-Host "Done. Cache: $targetDir"
