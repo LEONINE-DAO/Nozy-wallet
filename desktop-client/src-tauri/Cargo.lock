@@ -8278,6 +8278,7 @@ dependencies = [
  "rand_core 0.6.4",
  "redjubjub",
  "sapling-crypto",
+ "secp256k1 0.29.1",
  "sha2 0.10.9",
  "zcash_encoding",
  "zcash_note_encryption",
