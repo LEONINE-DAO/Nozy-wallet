@@ -2324,7 +2324,7 @@ function ChainSyncPopup({
   scan: WalletScanProgressResult | null;
   onOpenSync: () => void;
 }) {
-  if (!isScanInProgress(scan)) return null;
+  if (!scan || !isScanInProgress(scan)) return null;
   const tip = Math.floor(Number(scan.endHeight ?? 0));
   const cursor = Number(scan.currentHeight ?? 0);
   const synced =
