@@ -18,33 +18,34 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-router-dom": "7.18.5",
-    "tailwindcss": "^4.3.3"
+    "tailwindcss": "^4.3.5"
   },
   "overrides": {
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "react-router": "8.3.0",
+    "react-router": "8.5.1",
     "brace-expansion": "5.0.12",
     "browserslist": ">=4.28.7",
     "nanoid": ">=3.3.18",
     "source-map-js": "1.2.2",
-    "minimatch": "11.0.4",
-    "glob": "14.0.2"
+    "minimatch": "11.0.10",
+    "glob": "14.0.6",
+    "cross-spawn": "7.1.2"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
-    "@types/node": "^26.1.2",
+    "@types/node": "^26.6.6",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.2.1",
     "eslint": "^10.14.0",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "eslint-plugin-react-refresh": "^0.5.2",
-    "globals": "^17.12.0",
-    "rimraf": "^6.1.2",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.14.0",
+    "rimraf": "^6.1.4",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.70.1",
-    "vite": "^8.3.5"
+    "typescript-eslint": "^8.72.2",
+    "vite": "^8.3.8"
   },
   "optionalDependencies": {
     "@emnapi/core": "1.11.3",
