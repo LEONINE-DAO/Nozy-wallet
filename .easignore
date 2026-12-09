@@ -1,21 +1,20 @@
-# Shrink EAS uploads for the nozy-mobile monorepo (paths relative to git root).
+# EAS reads this file from the git root. nozy-mobile/.easignore is not used.
+# iOS compiles nozy-ffi on the Mac, so the Rust workspace must be in the upload:
+# src/, zeaking/, nozy-ffi/, api-server/, zeaking-ffi/, nozy-sync-engine/, vendor/, .cargo/
 
 /desktop-client/
 /browser-extension/
 /tools/
 /lightwalletd/
-/src/
-/api-server/
-/zeaking/
-/nozy-ffi/
 /book/
 /landing/
 /docs/
 /assignments/
-/nozy-sync-engine/
 /target-agent/
 /web-app/
 /target/
+/.cursor/
+/.git/
 
 /_video_frames/
 /_forum_*
@@ -38,3 +37,5 @@
 /nozy-mobile/android/build/
 /nozy-mobile/modules/nozy-wallet/android/build/
 /nozy-mobile/.expo/
+/nozy-mobile/modules/nozy-wallet/ios/libnozy_ffi.a
+/nozy-mobile/modules/nozy-wallet/ios/generated/

@@ -13,7 +13,6 @@ import {
   syncServerBlockReason,
 } from "../../lib/connectionPresets";
 import { NU5_ORCHARD_MAINNET, parseRestoreHeight } from "../../lib/zcashHeights";
-import { getSecret, setSecret } from "../../lib/secretStorage";
 import { colors, fontSize, spacing } from "../../theme";
 
 export const ONDEVICE_MNEMONIC_KEY = "nozy.ondevice.mnemonic";
@@ -32,7 +31,6 @@ type Props = { onBack: () => void };
 export function OnDeviceWalletSettings({ onBack }: Props) {
   const { backendMode, setBackendMode, isOnDeviceNativeAvailable } =
     useWalletSession();
-  const [mnemonic, setMnemonic] = useState("");
   const [dataDir, setDataDir] = useState("nozy-wallet-data");
   const [compactDb, setCompactDb] = useState("nozy-wallet-data/lwd_compact.sqlite");
   const [zebraUrl, setZebraUrl] = useState("");
@@ -44,15 +42,13 @@ export function OnDeviceWalletSettings({ onBack }: Props) {
 
   useEffect(() => {
     void (async () => {
-      const [m, d, c, z, l, b] = await Promise.all([
-        getSecret(ONDEVICE_MNEMONIC_KEY),
+      const [d, c, z, l, b] = await Promise.all([
         AsyncStorage.getItem(ONDEVICE_DATA_DIR_KEY),
         AsyncStorage.getItem(ONDEVICE_COMPACT_DB_KEY),
         AsyncStorage.getItem(ONDEVICE_ZEBRA_URL_KEY),
         AsyncStorage.getItem(ONDEVICE_LWD_URL_KEY),
         AsyncStorage.getItem(ONDEVICE_BIRTHDAY_KEY),
       ]);
-      if (m) setMnemonic(m);
       if (d) setDataDir(d);
       if (c) setCompactDb(c);
       if (z && !localNodeBlockReason(z)) setZebraUrl(z);
@@ -78,9 +74,6 @@ export function OnDeviceWalletSettings({ onBack }: Props) {
       [ONDEVICE_LWD_URL_KEY, lwd],
       [ONDEVICE_BIRTHDAY_KEY, String(parseRestoreHeight(birthday))],
     ]);
-    if (mnemonic.trim()) {
-      await setSecret(ONDEVICE_MNEMONIC_KEY, mnemonic.trim());
-    }
     setStatus("On-device Sapling paths saved.");
   }
 
@@ -112,25 +105,15 @@ export function OnDeviceWalletSettings({ onBack }: Props) {
       >
         <Text style={styles.title}>On-device wallet</Text>
         <Text style={styles.body}>
-          This is Nozy’s on-device wallet. Keys stay on this phone. Compact
-          sync uses the Nozy server (https://lwd.nozywallet.org:443) or a
-          node on your home network. Other servers, including zec.rocks, are
-          not used. Companion API is only if you run nozywallet-api on your
-          own machine; it is not a shared hosted wallet.
+          Keys stay on this phone. Sync uses the Nozy server or a node on your
+          home network. To see your recovery phrase, open Account and enter
+          your wallet password.
         </Text>
         <Text style={styles.meta}>
           Native FFI: {available ? "available" : "not loaded"} · Mode:{" "}
           {backendMode}
         </Text>
 
-        <Input
-          label="BIP-39 mnemonic (on-device only)"
-          value={mnemonic}
-          onChangeText={setMnemonic}
-          multiline
-          autoCapitalize="none"
-          secureTextEntry
-        />
         <Input
           label="Wallet data dir (absolute on device)"
           value={dataDir}
@@ -163,10 +146,9 @@ export function OnDeviceWalletSettings({ onBack }: Props) {
           autoCapitalize="none"
         />
         <Text style={styles.body}>
-          Create uses current LWD tip. Restore defaults to NU5 / Orchard
-          ({NU5_ORCHARD_MAINNET.toLocaleString()}). Never genesis. Raise this
-          if a brand-new wallet was created on this phone and you do not need
-          history.
+          New wallets start from the current network height. Restored wallets
+          scan from {NU5_ORCHARD_MAINNET.toLocaleString()} unless you set a
+          later height.
         </Text>
 
         <View style={styles.actions}>

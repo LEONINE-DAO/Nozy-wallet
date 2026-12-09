@@ -32,11 +32,16 @@ export function MnemonicBackupScreen({ navigation, route }: Props) {
           {words.map((word, index) => (
             <View key={`${word}-${index}`} style={styles.wordChip}>
               <Text style={styles.wordIndex}>{index + 1}</Text>
-              <Text style={styles.word}>{word}</Text>
+              <Text style={styles.word} selectable>
+                {word}
+              </Text>
             </View>
           ))}
         </View>
 
+        <Text style={styles.phrase} selectable>
+          {mnemonic}
+        </Text>
         <Button
           label={copied ? "Copied!" : "Copy to clipboard"}
           variant="secondary"
@@ -95,5 +100,10 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.md,
     fontWeight: "600",
+  },
+  phrase: {
+    color: colors.text,
+    fontSize: fontSize.sm,
+    lineHeight: 22,
   },
 });

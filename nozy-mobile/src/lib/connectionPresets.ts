@@ -47,7 +47,7 @@ export function defaultHostedLwdUrl(): string {
 }
 
 export const FOREIGN_SERVER_MESSAGE =
-  "Only a local node or the Nozy server (lwd.nozywallet.org) can be used. Other servers, including zec.rocks, are not allowed.";
+  "Use a node on your home network or the Nozy sync server. Other public servers are not allowed.";
 
 function isNozySyncHost(host: string): boolean {
   return host === "lwd.nozywallet.org";

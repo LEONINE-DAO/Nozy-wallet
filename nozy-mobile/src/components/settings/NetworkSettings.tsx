@@ -237,8 +237,8 @@ export function NetworkSettings({ onBack }: Props) {
         >
           <Text style={styles.title}>Network & node</Text>
           <Text style={styles.subtitle}>
-            This phone syncs from the Nozy server, or from a lightwalletd on
-            your home network. Other servers, including zec.rocks, are not used.
+            This phone syncs from the Nozy server or from a node on your home
+            network.
           </Text>
           <Card>
             <Input

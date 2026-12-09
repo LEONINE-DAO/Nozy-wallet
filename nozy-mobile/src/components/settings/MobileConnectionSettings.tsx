@@ -70,9 +70,8 @@ export function MobileConnectionSettings({ onBack }: Props) {
       >
         <Text style={styles.title}>Mobile connection</Text>
         <Text style={styles.subtitle}>
-          Default sync is lightwalletd on lwd.nozywallet.org — your seed stays on
-          this phone. Optional companion API is only if you run nozywallet-api
-          yourself. Do not use LEONINE’s api.nozywallet.org as a shared wallet.
+          Your seed stays on this phone. Sync uses the Nozy server. Optional
+          companion API is only if you run the wallet API yourself.
         </Text>
         <ConnectionSetupFields
           urlDraft={urlDraft}

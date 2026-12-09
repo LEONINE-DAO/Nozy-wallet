@@ -33,6 +33,34 @@ export type OnDevicePaths = {
   lightwalletdUrl: string;
 };
 
+function underDir(path: string, dir: string): boolean {
+  const p = path.replace(/\/+$/, "");
+  const d = dir.replace(/\/+$/, "");
+  return p === d || p.startsWith(`${d}/`);
+}
+
+/**
+ * iOS (and some Android reinstalls) change the app container path. A stored
+ * `/var/mobile/Containers/Data/Application/<old-uuid>/...` path is not writable
+ * after TestFlight overlay/reinstall. Always prefer the live native sandbox.
+ */
+export function resolveLiveOnDeviceDirs(
+  storedDir: string | null | undefined,
+  storedDb: string | null | undefined,
+  native: { walletDataDir: string; compactDbPath: string },
+): { walletDataDir: string; compactDbPath: string } {
+  const nativeDir = native.walletDataDir.trim();
+  const stored = (storedDir ?? "").trim();
+  const db = (storedDb ?? "").trim();
+  if (nativeDir && stored && db && underDir(stored, nativeDir) && underDir(db, nativeDir)) {
+    return { walletDataDir: stored, compactDbPath: db };
+  }
+  return {
+    walletDataDir: native.walletDataDir,
+    compactDbPath: native.compactDbPath,
+  };
+}
+
 export async function loadOnDevicePaths(): Promise<OnDevicePaths | null> {
   const [mnemonic, storedDir, storedDb, zebraUrl, lightwalletdUrl] =
     await Promise.all([
@@ -44,16 +72,15 @@ export async function loadOnDevicePaths(): Promise<OnDevicePaths | null> {
     ]);
   if (!mnemonic?.trim()) return null;
 
-  let walletDataDir = storedDir?.trim() ?? "";
-  let compactDbPath = storedDb?.trim() ?? "";
-  if (!walletDataDir || !compactDbPath) {
-    try {
-      const native = walletPaths();
-      walletDataDir = walletDataDir || native.walletDataDir;
-      compactDbPath = compactDbPath || native.compactDbPath;
-    } catch {
-      // Address reveal only needs the seed. Sync can fill paths later.
-    }
+  let walletDataDir = "";
+  let compactDbPath = "";
+  try {
+    const live = resolveLiveOnDeviceDirs(storedDir, storedDb, walletPaths());
+    walletDataDir = live.walletDataDir;
+    compactDbPath = live.compactDbPath;
+  } catch {
+    walletDataDir = storedDir?.trim() ?? "";
+    compactDbPath = storedDb?.trim() ?? "";
   }
   if (
     walletDataDir &&
@@ -86,6 +113,21 @@ export async function loadOnDevicePaths(): Promise<OnDevicePaths | null> {
 
 export async function persistOnDeviceBirthday(height: number): Promise<void> {
   await AsyncStorage.setItem(ONDEVICE_BIRTHDAY_KEY, String(height));
+}
+
+const FORCE_RESCAN_KEY = "nozy.ondevice.forceRescan";
+
+/** Next compact sync should trial-decrypt from the birthday, not from the last tip checkpoint. */
+export async function markOnDeviceForceRescan(): Promise<void> {
+  await AsyncStorage.setItem(FORCE_RESCAN_KEY, "1");
+}
+
+export async function consumeOnDeviceForceRescan(): Promise<boolean> {
+  return (await AsyncStorage.getItem(FORCE_RESCAN_KEY)) === "1";
+}
+
+export async function clearOnDeviceForceRescan(): Promise<void> {
+  await AsyncStorage.removeItem(FORCE_RESCAN_KEY);
 }
 
 async function birthdayFromLwdTip(): Promise<number> {

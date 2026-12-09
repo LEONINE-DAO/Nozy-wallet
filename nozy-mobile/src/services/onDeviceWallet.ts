@@ -9,10 +9,12 @@ import {
   orchardStatus,
   lwdGetInfo,
   lwdSyncCompactToTip,
+  readSyncProgress,
   saplingScan,
   saplingStatus,
   validateMnemonic,
   walletPaths,
+  type SyncProgressNative,
   type UnifiedAddressNative,
 } from "nozy-wallet";
 import {
@@ -29,13 +31,42 @@ import {
   parseRestoreHeight,
 } from "../lib/zcashHeights";
 import {
+  clearOnDeviceForceRescan,
+  consumeOnDeviceForceRescan,
   loadOnDeviceBirthday,
   loadOnDevicePaths,
+  markOnDeviceForceRescan,
   persistOnDeviceBirthday,
+  resolveLiveOnDeviceDirs,
 } from "./onDeviceSapling";
 import { ensureOnDeviceAccounts, getActiveOnDeviceAccountIndex, listOnDeviceAccounts } from "./onDeviceAccounts";
 
 const RECEIVE_ADDRESS_CACHE_KEY = "nozy.ondevice.receiveUa";
+
+function nativeErrorText(e: unknown): string {
+  const parts: string[] = [];
+  const visit = (err: unknown, depth: number) => {
+    if (err == null || depth > 6) return;
+    if (typeof err === "string") {
+      if (err.trim()) parts.push(err.trim());
+      return;
+    }
+    if (err instanceof Error) {
+      if (err.message.trim()) parts.push(err.message.trim());
+      visit((err as Error & { cause?: unknown }).cause, depth + 1);
+      return;
+    }
+    if (typeof err === "object") {
+      const o = err as { message?: unknown; cause?: unknown };
+      if (typeof o.message === "string" && o.message.trim()) {
+        parts.push(o.message.trim());
+      }
+      visit(o.cause, depth + 1);
+    }
+  };
+  visit(e, 0);
+  return parts.filter((p) => p && p !== "[object Object]").join(" — ") || String(e);
+}
 
 async function rememberReceiveAddress(mnemonic: string): Promise<void> {
   const account = await getActiveOnDeviceAccountIndex();
@@ -87,8 +118,11 @@ async function applyDefaultPaths(): Promise<{
     AsyncStorage.getItem(ONDEVICE_COMPACT_DB_KEY),
     AsyncStorage.getItem(ONDEVICE_LWD_URL_KEY),
   ]);
-  const walletDataDir = storedDir?.trim() || nativePaths.walletDataDir;
-  const compactDbPath = storedDb?.trim() || nativePaths.compactDbPath;
+  const { walletDataDir, compactDbPath } = resolveLiveOnDeviceDirs(
+    storedDir,
+    storedDb,
+    nativePaths,
+  );
   await AsyncStorage.multiSet([
     [ONDEVICE_DATA_DIR_KEY, walletDataDir],
     [ONDEVICE_COMPACT_DB_KEY, compactDbPath],
@@ -135,6 +169,9 @@ export async function persistOnDeviceWallet(params: {
   await setSecret(ONDEVICE_MNEMONIC_KEY, params.mnemonic.trim());
   await persistOnDeviceBirthday(params.birthday);
   await AsyncStorage.setItem(ONDEVICE_WALLET_KIND_KEY, params.kind);
+  if (params.kind === "restore") {
+    await markOnDeviceForceRescan();
+  }
   if (params.password) {
     await setSecret(ONDEVICE_PASSWORD_KEY, params.password);
   } else {
@@ -194,6 +231,10 @@ export async function onDeviceSendPayment(params: {
   recipient: string;
   amountZec: number;
   memo?: string;
+  /** `true` pays 10× for inclusion. `false` pays the standard fee. */
+  priority?: boolean;
+  /** Zebra `getstandardfee` marginal fee, zatoshis per logical action. */
+  marginalFeeZats?: number | null;
 }): Promise<string> {
   const paths = await loadOnDevicePaths();
   if (!paths?.mnemonic || !paths.walletDataDir) {
@@ -207,6 +248,8 @@ export async function onDeviceSendPayment(params: {
     recipient: params.recipient,
     amountZec: params.amountZec,
     memo: params.memo,
+    priority: params.priority !== false,
+    marginalFeeZats: params.marginalFeeZats ?? undefined,
   });
 }
 
@@ -288,7 +331,9 @@ export async function onDeviceReceiveAddress(): Promise<UnifiedAddressNative> {
   return orchardUnifiedAddress(paths.mnemonic, account);
 }
 
-export async function onDeviceCompactSync(): Promise<{
+export async function onDeviceCompactSync(
+  onProgress?: (progress: SyncProgressNative) => void,
+): Promise<{
   chainTip: number;
   unspentZec: number;
   orchardZec: number;
@@ -300,7 +345,19 @@ export async function onDeviceCompactSync(): Promise<{
   }
   const lwd = paths.lightwalletdUrl.trim() || defaultHostedLwdUrl();
   const startFloor = await loadOnDeviceBirthday();
+  const full = await consumeOnDeviceForceRescan();
+  const reportProgress = () => {
+    if (!onProgress) return;
+    void readSyncProgress(paths.walletDataDir)
+      .then((progress) => {
+        if (progress) onProgress(progress);
+      })
+      .catch(() => {});
+  };
+  reportProgress();
+  const progressTimer = onProgress == null ? null : setInterval(reportProgress, 1000);
   let chainTip: number;
+  try {
   try {
     chainTip = await lwdSyncCompactToTip({
       lightwalletdUrl: lwd,
@@ -308,7 +365,7 @@ export async function onDeviceCompactSync(): Promise<{
       startFloor,
     });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = nativeErrorText(e);
     const ahead = /end (\d+) < start (\d+)/i.exec(msg);
     if (ahead) {
       const rangeEnd = Number(ahead[1]);
@@ -336,6 +393,7 @@ export async function onDeviceCompactSync(): Promise<{
       walletDataDir: paths.walletDataDir,
       compactDbPath: paths.compactDbPath,
       startFloor,
+      full,
     });
   } catch {
     // Compact download succeeded; Sapling scan can catch up next tap.
@@ -349,8 +407,9 @@ export async function onDeviceCompactSync(): Promise<{
       compactDbPath: paths.compactDbPath,
       startFloor,
       maxAccount,
-      full: false,
+      full,
     });
+    if (full) await clearOnDeviceForceRescan();
   } catch {
     // Compact download succeeded; Orchard/Ironwood scan can catch up next tap.
   }
@@ -362,4 +421,7 @@ export async function onDeviceCompactSync(): Promise<{
     orchardZec: snap.orchardZec,
     ironwoodZec: snap.ironwoodZec,
   };
+  } finally {
+    if (progressTimer) clearInterval(progressTimer);
+  }
 }

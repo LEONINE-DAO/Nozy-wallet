@@ -3,7 +3,7 @@
     "name": "NozyWallet",
     "slug": "nozy-wallet",
     "owner": "leonine-dao",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -17,7 +17,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.leoninedao.nozywallet",
-      "buildNumber": "2",
+      "buildNumber": "3",
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false
@@ -30,7 +30,7 @@
         "backgroundColor": "#000000"
       },
       "package": "com.leoninedao.nozywallet",
-      "versionCode": 2
+      "versionCode": 3
     },
     "web": {
       "favicon": "./assets/favicon.png"

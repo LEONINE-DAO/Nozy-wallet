@@ -1,14 +1,16 @@
 import * as Clipboard from "expo-clipboard";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useEffect, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../components/Button";
 import { Input } from "../components/Input";
 import { useWalletSession } from "../context/WalletSessionContext";
 import { api } from "../services/api";
 import {
+  formatUnresolvedZnsLabel,
   resolveSendRecipient,
+  resolveZnsName,
   type ZnsRegistration,
 } from "../lib/zns";
 import { colors, fontSize, spacing } from "../theme";
@@ -17,15 +19,15 @@ import type { RootStackParamList } from "../types";
 type Props = NativeStackScreenProps<RootStackParamList, "Keystone">;
 
 async function resolveRecipientOrThrow(raw: string): Promise<string> {
-  const result = await resolveSendRecipient(raw, async (name, network) => {
-    const res = await api.resolveZnsName({ name, network });
-    if (!res.found || !res.registration?.address) return null;
-    return res.registration as ZnsRegistration;
-  });
+  const result = await resolveSendRecipient(
+    raw,
+    (name, network) => resolveZnsName(name, network ?? "mainnet"),
+    "mainnet",
+  );
   if (result.kind === "address") return result.address;
   if (result.kind === "name") return result.registration.address;
   if (result.kind === "unresolved") {
-    throw new Error(`No Zcash name registered for “${result.name}”.`);
+    throw new Error(formatUnresolvedZnsLabel(result.name));
   }
   throw new Error(result.message);
 }
@@ -42,6 +44,7 @@ export function KeystoneScreen({ navigation }: Props) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [fasterInclusion, setFasterInclusion] = useState(true);
 
   async function refreshStatus() {
     if (backendMode === "on_device") return;
@@ -99,6 +102,7 @@ export function KeystoneScreen({ navigation }: Props) {
       const res = await api.keystonePrepareSend({
         recipient: resolved,
         amount: parsed,
+        priority: fasterInclusion,
         password: password || undefined,
       });
       if (!res.success) {
@@ -190,6 +194,10 @@ export function KeystoneScreen({ navigation }: Props) {
           placeholder="u1… or Zcash name (e.g. zoie)"
         />
         <Input label="Amount (ZEC)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
+        <View style={styles.inclusionRow}>
+          <Text style={styles.label}>Faster inclusion (10× standard fee)</Text>
+          <Switch value={fasterInclusion} onValueChange={setFasterInclusion} />
+        </View>
         <Button label="Prepare for Keystone" onPress={() => void prepareSend()} loading={loading} />
 
         {prepareResult ? <Text style={styles.ok}>{prepareResult}</Text> : null}
@@ -248,6 +256,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   label: { color: colors.textMuted, fontSize: fontSize.sm },
+  inclusionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md },
   value: { color: colors.text, fontSize: fontSize.md },
   mono: { color: colors.text, fontSize: 11, lineHeight: 16 },
   multiline: { minHeight: 100, textAlignVertical: "top" },

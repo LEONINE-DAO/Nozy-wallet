@@ -190,7 +190,7 @@ export function AddressBookScreen({ navigation }: Props) {
             label="Name"
             value={name}
             onChangeText={setName}
-            placeholder="Alice"
+            placeholder="Zebra"
             autoCapitalize="words"
           />
           <Input
@@ -205,7 +205,7 @@ export function AddressBookScreen({ navigation }: Props) {
             label="Notes (optional)"
             value={notes}
             onChangeText={setNotes}
-            placeholder="Friend, exchange, etc."
+            placeholder="Optional note"
           />
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <Button

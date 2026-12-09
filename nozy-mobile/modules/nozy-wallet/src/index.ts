@@ -155,6 +155,8 @@ type NozyFfiNative = {
     recipient: string,
     amountZec: number,
     memo: string,
+    priority?: boolean,
+    marginalFeeZats?: number,
   ) => Promise<string>;
   saplingShield?: (
     mnemonic: string,
@@ -177,6 +179,7 @@ type NozyFfiNative = {
     compactDbPath: string,
     startFloor: number | null,
   ) => Promise<number>;
+  readSyncProgress?: (walletDataDir: string) => string | Promise<string>;
   lwdGetLatestTreeState?: (lightwalletdUrl: string) => Promise<{
     network: string;
     height: number;
@@ -400,6 +403,8 @@ export async function orchardSendPayment(params: {
   recipient: string;
   amountZec: number;
   memo?: string;
+  priority?: boolean;
+  marginalFeeZats?: number;
 }): Promise<string> {
   const n = requireNative();
   if (!n.orchardSendPayment) {
@@ -414,6 +419,8 @@ export async function orchardSendPayment(params: {
     params.recipient,
     params.amountZec,
     params.memo ?? "",
+    params.priority !== false,
+    params.marginalFeeZats && params.marginalFeeZats > 0 ? params.marginalFeeZats : 0,
   );
 }
 
@@ -583,6 +590,51 @@ export async function giftCardCancel(
     );
   }
   return n.giftCardCancel(walletDataDir, giftId);
+}
+
+export type SyncProgressNative = {
+  phase: "download" | "scan" | "done";
+  height: number;
+  start: number;
+  end: number;
+  /** 0–50 while blocks download, 50–100 while notes are scanned. */
+  percent: number;
+};
+
+/** Parse the height file written during compact download and note scan. */
+export function parseSyncProgress(raw: string): SyncProgressNative | null {
+  if (!raw.trim()) return null;
+  let parsed: { phase?: string; height?: number; start?: number; end?: number };
+  try {
+    parsed = JSON.parse(raw) as {
+      phase?: string;
+      height?: number;
+      start?: number;
+      end?: number;
+    };
+  } catch {
+    return null;
+  }
+  const phase = parsed.phase;
+  if (phase !== "download" && phase !== "scan" && phase !== "done") return null;
+  const height = Number(parsed.height);
+  const start = Number(parsed.start);
+  const end = Number(parsed.end);
+  if (![height, start, end].every((n) => Number.isFinite(n))) return null;
+  const span = Math.max(1, end - start);
+  const frac = Math.min(1, Math.max(0, (height - start) / span));
+  const percent =
+    phase === "done" ? 100 : phase === "scan" ? Math.round(50 + frac * 50) : Math.round(frac * 50);
+  return { phase, height, start, end, percent };
+}
+
+export async function readSyncProgress(
+  walletDataDir: string,
+): Promise<SyncProgressNative | null> {
+  const n = requireNative();
+  if (!n.readSyncProgress || !walletDataDir.trim()) return null;
+  const raw = await n.readSyncProgress(walletDataDir);
+  return parseSyncProgress(typeof raw === "string" ? raw : "");
 }
 
 export async function lwdSyncCompactToTip(params: {

@@ -36,7 +36,7 @@ export function AboutScreen({ navigation }: Props) {
         <Text style={styles.section}>How this app works</Text>
         <Text style={styles.body}>
           {onDevice
-            ? "Keys stay on this phone. Sync uses the Nozy server (lwd.nozywallet.org) or a local node you run. Other servers, including zec.rocks, are not used."
+            ? "Keys stay on this phone. Sync uses the Nozy server or a node you run on your home network."
             : "This build talks to a nozywallet-api you run. The API syncs with Zebra. Your phone sends requests to the API URL in Settings."}
         </Text>
 

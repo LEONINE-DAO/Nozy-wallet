@@ -11,8 +11,16 @@ export type WalletSyncSnapshot = {
   ironwoodZec?: number;
 };
 
+export type WalletSyncProgress = {
+  percent: number;
+  phase: "download" | "scan" | "done";
+  height: number;
+  end: number;
+};
+
 type WalletSyncEvent =
   | { type: "start" }
+  | { type: "progress"; progress: WalletSyncProgress }
   | { type: "done"; snapshot: WalletSyncSnapshot }
   | { type: "error"; message: string };
 
@@ -54,7 +62,17 @@ async function runWalletSync(opts: {
   emit({ type: "start" });
   try {
     if (opts.onDevice) {
-      const result = await onDeviceCompactSync();
+      const result = await onDeviceCompactSync((progress) => {
+        emit({
+          type: "progress",
+          progress: {
+            percent: progress.percent,
+            phase: progress.phase,
+            height: progress.height,
+            end: progress.end,
+          },
+        });
+      });
       emit({
         type: "done",
         snapshot: {
