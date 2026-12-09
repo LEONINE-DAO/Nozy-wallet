@@ -12,7 +12,9 @@ export type PopupView =
   | "vote"
   | "crosslink"
   | "settings"
-  | "browser";
+  | "activity"
+  | "browser"
+  | "rhea";
 
 type UiState = {
   view: PopupView;

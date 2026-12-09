@@ -209,6 +209,18 @@ html.nw-page:not(:has(.nw-keplr)) #root {
   background: #f4b728;
 }
 
+.nw-keplr__chain-icon--rhea {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  background: #10241f;
+  color: #7dffe0;
+  border-color: rgba(125, 255, 224, 0.45);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .nw-keplr__muted {
   margin-left: auto;
   font-size: 11px;
@@ -1374,4 +1386,96 @@ input[type="checkbox"] {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
+.nw-zebrad {
+  overflow: hidden;
+  border: 1px solid var(--nw-border);
+  border-radius: 16px;
+  background: var(--nw-surface);
+  padding: 12px 12px 14px;
+}
+.nw-zebrad__stage {
+  position: relative;
+  height: 92px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(24, 24, 27, 0.2), rgba(24, 24, 27, 0.55));
+}
+.nw-zebrad__runner {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  width: 120px;
+  animation: nw-zebrad-run 2.6s linear infinite;
+}
+.nw-zebrad--stand .nw-zebrad__runner {
+  animation: none;
+  left: 28%;
+}
+.nw-zebrad__svg {
+  width: 120px;
+  height: 70px;
+  display: block;
+}
+.nw-zebrad__leg {
+  fill: none;
+  stroke: #18181b;
+  stroke-width: 3;
+  stroke-linecap: round;
+  transform-box: fill-box;
+  transform-origin: top center;
+}
+.nw-zebrad__leg--a,
+.nw-zebrad__leg--c {
+  animation: nw-zebrad-gallop 0.28s ease-in-out infinite alternate;
+}
+.nw-zebrad__leg--b,
+.nw-zebrad__leg--d {
+  animation: nw-zebrad-gallop 0.28s ease-in-out infinite alternate-reverse;
+}
+.nw-zebrad--stand .nw-zebrad__leg {
+  animation: none;
+}
+.nw-zebrad__ground {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 14px;
+  height: 2px;
+  background: var(--nw-border-strong, rgba(244, 244, 245, 0.35));
+}
+.nw-zebrad__title {
+  margin-top: 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.nw-zebrad__why {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--nw-muted);
+}
+.nw-zebrad__txid {
+  margin-top: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: var(--nw-faint);
+  word-break: break-all;
+}
+@keyframes nw-zebrad-run {
+  0% {
+    transform: translateX(-40%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+@keyframes nw-zebrad-gallop {
+  from {
+    transform: rotate(18deg);
+  }
+  to {
+    transform: rotate(-22deg);
+  }
 }

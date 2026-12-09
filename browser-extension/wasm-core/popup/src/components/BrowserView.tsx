@@ -12,7 +12,8 @@ const SUGGESTED: Array<{ label: string; url: string; onramp: boolean }> = [
   { label: "Get NymVPN (free month)", url: ZCASH_NYM_FREE_URL, onramp: true },
   { label: "NymVPN app", url: NYM_VPN_APP_URL, onramp: true },
   { label: "Zcash", url: "https://z.cash", onramp: false },
-  { label: "Forum", url: "https://forum.zcashcommunity.com", onramp: false }
+  { label: "Forum", url: "https://forum.zcashcommunity.com", onramp: false },
+  { label: "ZCG", url: "https://openzcash.org/zcg", onramp: false }
 ];
 
 function normalizeBrowseUrl(raw: string): string | null {

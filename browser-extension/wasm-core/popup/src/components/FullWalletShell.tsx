@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import zecMark from "../assets/zec.svg";
 import { useZecFiatPrice } from "../lib/zecPrice";
 import type { PopupView } from "../store/uiStore";
 import { NodeSourceChip } from "./AppHeader";
+import { AccountSwitcher } from "./AccountsCard";
 import { CurrencyPicker } from "./CurrencyPicker";
 import { CopyButton, Icon, type IconName } from "./ui";
 
@@ -16,6 +17,7 @@ function shortAddr(addr: string): string {
 const WALLET_LINKS: Array<{ view: PopupView; label: string; icon: IconName }> = [
   { view: "send", label: "Send", icon: "send" },
   { view: "receive", label: "Receive", icon: "receive" },
+  { view: "activity", label: "Activity", icon: "list" },
   { view: "vote", label: "CoinHolder vote", icon: "vote" },
   { view: "companion", label: "Local API", icon: "grid" },
   { view: "settings", label: "Settings", icon: "settings" }
@@ -24,32 +26,43 @@ const WALLET_LINKS: Array<{ view: PopupView; label: string; icon: IconName }> = 
 const PAGE_TITLES: Partial<Record<PopupView, string>> = {
   send: "Send",
   receive: "Receive",
+  activity: "Activity",
   vote: "CoinHolder vote",
   companion: "Local API",
   settings: "Settings",
-  browser: "Browser"
+  browser: "Browser",
+  rhea: "Rhea"
 };
 
 export function FullWalletShell({
   view,
   address,
   accountName,
+  unlocked,
   children,
   onNavigate,
-  onLock
+  onLock,
+  onAccountChanged
 }: {
   view: PopupView;
   address: string | null;
   accountName?: string | null;
+  unlocked?: boolean;
   children: ReactNode;
   onNavigate: (view: PopupView) => void;
   onLock: () => void;
+  onAccountChanged?: () => void;
 }) {
   const { currency, suggested, setCurrency } = useZecFiatPrice();
+  const [chainQuery, setChainQuery] = useState("");
   const dashActive = view === "dashboard";
   const stakeActive = view === "crosslink";
   const browserActive = view === "browser";
+  const rheaActive = view === "rhea";
   const title = PAGE_TITLES[view] ?? view;
+  const query = chainQuery.trim().toLowerCase();
+  const showZcash = !query || "zcash".includes(query) || "zec".includes(query);
+  const showRhea = !query || "rhea".includes(query) || "near".includes(query) || "rnear".includes(query);
 
   return (
     <div className="nw-keplr">
@@ -61,8 +74,9 @@ export function FullWalletShell({
         <input
           className="nw-keplr__search"
           placeholder="Search chains"
-          disabled
-          title="Chain search comes when we add more chains"
+          value={chainQuery}
+          onChange={(event) => setChainQuery(event.target.value)}
+          aria-label="Search chains"
         />
 
         <nav className="nw-keplr__nav">
@@ -86,21 +100,36 @@ export function FullWalletShell({
           <p className="nw-keplr__hint">Sites via NymVPN Fast mode</p>
 
           <p className="nw-keplr__group">Stake</p>
-          <button
-            type="button"
-            className={`nw-keplr__link nw-keplr__link--sub${stakeActive ? " nw-keplr__link--active" : ""}`}
-            onClick={() => onNavigate("crosslink")}
-          >
-            <img className="nw-keplr__chain-icon" src={zecMark} alt="" />
-            Zcash
-            <span className="nw-keplr__muted">ZEC</span>
-          </button>
-          <p className="nw-keplr__hint">Coming soon on testnet</p>
+          {showZcash ? (
+            <>
+              <button
+                type="button"
+                className={`nw-keplr__link nw-keplr__link--sub${stakeActive ? " nw-keplr__link--active" : ""}`}
+                onClick={() => onNavigate("crosslink")}
+              >
+                <img className="nw-keplr__chain-icon" src={zecMark} alt="" />
+                Zcash
+                <span className="nw-keplr__muted">ZEC</span>
+              </button>
+              <p className="nw-keplr__hint">Coming soon on testnet</p>
+            </>
+          ) : null}
 
           <p className="nw-keplr__group">Chains</p>
-          <div className="nw-keplr__soon">
-            Coming when we add chains — Zcash is the only network today.
-          </div>
+          {showRhea ? (
+            <button
+              type="button"
+              className={`nw-keplr__link nw-keplr__link--sub${rheaActive ? " nw-keplr__link--active" : ""}`}
+              onClick={() => onNavigate("rhea")}
+            >
+              <span className="nw-keplr__chain-icon nw-keplr__chain-icon--rhea" aria-hidden>
+                R
+              </span>
+              Rhea
+              <span className="nw-keplr__muted">NEAR</span>
+            </button>
+          ) : null}
+          {!showZcash && !showRhea ? <p className="nw-keplr__hint">No chain matches.</p> : null}
 
           <p className="nw-keplr__group">Wallet</p>
           {WALLET_LINKS.map((item) => (
@@ -137,6 +166,10 @@ export function FullWalletShell({
                 <>
                   <Icon name="globe" size={18} /> Browser
                 </>
+              ) : rheaActive ? (
+                <>
+                  <Icon name="shield" size={18} /> Rhea
+                </>
               ) : (
                 title
               )}
@@ -166,8 +199,16 @@ export function FullWalletShell({
             ) : null}
           </div>
           <div className="nw-keplr__profile">
-            <div className="min-w-0 text-right">
-              <p className="text-[13px] font-semibold">{accountName || "Nozy Wallet"}</p>
+            <div
+              className="flex min-w-0 flex-col items-end gap-1 text-right"
+              title={accountName || "Nozy Wallet"}
+            >
+              <AccountSwitcher
+                unlocked={Boolean(unlocked)}
+                align="right"
+                onChanged={onAccountChanged}
+                onManage={() => onNavigate("settings")}
+              />
               <p className="nw-mono truncate text-[11px]" style={{ color: "var(--nw-muted)" }}>
                 {shortAddr(address || "")}
               </p>

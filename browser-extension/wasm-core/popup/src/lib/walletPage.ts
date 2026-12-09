@@ -10,7 +10,9 @@ const PAGE_VIEWS: PopupView[] = [
   "vote",
   "crosslink",
   "companion",
-  "browser"
+  "browser",
+  "activity",
+  "rhea"
 ];
 
 export function isFullPage(): boolean {
@@ -66,11 +68,23 @@ export async function openWalletPage(opts?: {
     return;
   }
   if (isFullPage()) return;
-  const url = new URL(chrome.runtime.getURL(PAGE_FILE));
-  url.searchParams.set("page", "1");
-  if (opts?.view) url.searchParams.set("view", opts.view);
-  if (opts?.finalizer) url.searchParams.set("finalizer", opts.finalizer);
-  if (opts?.bond) url.searchParams.set("bond", opts.bond);
-  await chrome.tabs.create({ url: url.toString() });
-  window.close();
+  const params = {
+    view: opts?.view,
+    finalizer: opts?.finalizer,
+    bond: opts?.bond
+  };
+  try {
+    await chrome.runtime.sendMessage({
+      type: "NOZY_REQUEST",
+      method: "wallet_open_window",
+      params
+    });
+  } catch {
+    const url = new URL(chrome.runtime.getURL(PAGE_FILE));
+    url.searchParams.set("page", "1");
+    if (opts?.view) url.searchParams.set("view", opts.view);
+    if (opts?.finalizer) url.searchParams.set("finalizer", opts.finalizer);
+    if (opts?.bond) url.searchParams.set("bond", opts.bond);
+    await chrome.tabs.create({ url: url.toString() });
+  }
 }

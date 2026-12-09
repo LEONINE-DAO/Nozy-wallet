@@ -332,9 +332,15 @@ function isCompanionNetworkError(err) {
   );
 }
 
+/** Companion is up but the saved extension key does not match this process. */
+function isCompanionAuthError(err) {
+  const msg = String(err?.message ?? err ?? "");
+  return /Invalid API key|API key required/i.test(msg);
+}
+
 /**
  * Resolve a Zcash name via companion `/api/zns/resolve`.
- * Falls back to the public ZNS indexer when the companion is unreachable.
+ * Falls back to the public ZNS indexer when the companion is unreachable or rejects the saved API key.
  * @param {string} [baseUrl]
  * @param {{ name: string, network?: string }} body
  */
@@ -352,9 +358,11 @@ export async function companionZnsResolve(baseUrl, body) {
     if (!r.ok) throw new Error(await readErrorBody(r));
     return r.json();
   } catch (e) {
-    if (!isCompanionNetworkError(e)) throw e;
+    const authRejected = isCompanionAuthError(e);
+    if (!isCompanionNetworkError(e) && !authRejected) throw e;
     try {
-      return await resolveZnsNameViaIndexer(body.name, network);
+      const resolved = await resolveZnsNameViaIndexer(body.name, network);
+      return resolved;
     } catch (e2) {
       throw new Error(
         `Could not resolve Zcash name (companion offline at ${normalizeCompanionBase(baseUrl)} and indexer unreachable). ${String(e2?.message ?? e2)}`
