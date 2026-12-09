@@ -8,6 +8,10 @@
       "has": [{ "type": "host", "value": "whitepaper.nozywallet.com" }],
       "destination": "/whitepaper/index.html"
     },
+    {
+      "source": "/api/node-status",
+      "destination": "https://nozywallet.org/status.json"
+    },
     { "source": "/api/(.*)", "destination": "/api/$1" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]

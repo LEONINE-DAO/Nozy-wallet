@@ -48,6 +48,27 @@ function ironwoodStatsDevApi(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const url = req.url?.split("?")[0] ?? "";
+        if (url === "/api/node-status" || url.endsWith("/api/node-status")) {
+          try {
+            const upstream = await fetch("https://nozywallet.org/status.json", {
+              cache: "no-store",
+            });
+            const text = await upstream.text();
+            res.statusCode = upstream.status;
+            res.setHeader("Content-Type", "application/json");
+            res.setHeader("Cache-Control", "no-store");
+            res.end(text);
+          } catch (err) {
+            res.statusCode = 502;
+            res.setHeader("Content-Type", "application/json");
+            res.end(
+              JSON.stringify({
+                error: err instanceof Error ? err.message : "status fetch failed",
+              })
+            );
+          }
+          return;
+        }
         if (url !== "/api/ironwood-stats") {
           next();
           return;

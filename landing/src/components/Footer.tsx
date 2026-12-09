@@ -47,6 +47,9 @@ const Footer = () => {
             <Link to="/ironwood" className="text-[#a39a88] hover:text-[#c8ccd4] transition-colors">
               Ironwood
             </Link>
+            <Link to="/status" className="text-[#a39a88] hover:text-[#c8ccd4] transition-colors">
+              Node status
+            </Link>
             <Link to="/privacy" className="text-[#a39a88] hover:text-[#c8ccd4] transition-colors">
               Privacy
             </Link>

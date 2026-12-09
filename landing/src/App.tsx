@@ -9,6 +9,7 @@ import Privacy from "./pages/Privacy";
 import Security from "./pages/Security";
 import Mobile from "./pages/Mobile";
 import Ironwood from "./pages/Ironwood";
+import NodeStatus from "./pages/NodeStatus";
 import { Analytics } from "@vercel/analytics/react";
 
 /** Matches vite.config.ts `base` (GitHub Pages: /Nozy-wallet/) */
@@ -47,6 +48,7 @@ function AppShell() {
             <Route path="/security" element={<Security />} />
             <Route path="/mobile" element={<Mobile />} />
             <Route path="/ironwood" element={<Ironwood />} />
+            <Route path="/status" element={<NodeStatus />} />
           </Routes>
         </main>
         {!isIronwoodDashboard ? <Footer /> : null}
