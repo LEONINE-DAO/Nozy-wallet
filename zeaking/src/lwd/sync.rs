@@ -209,10 +209,7 @@ async fn backfill_compact_gap(
     };
     let mut written = 0u64;
     let mut last_cursor = None;
-    loop {
-        let Some(cursor) = store.first_missing_height(floor, gap_end)? else {
-            break;
-        };
+    while let Some(cursor) = store.first_missing_height(floor, gap_end)? {
         if last_cursor == Some(cursor) {
             break;
         }
