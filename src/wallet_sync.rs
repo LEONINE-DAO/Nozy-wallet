@@ -313,27 +313,13 @@ pub(crate) fn apply_cached_notes_resume(
     }
 }
 
-fn set_open_ended_scan_end(range: &mut ScanRange, options: &WalletSyncOptions) {
-    if options.scan_to_tip {
-        range.scan_end = range.chain_tip;
-        return;
-    }
-    let batch = options.incremental_batch.max(1);
-    range.scan_end = range.scan_start.saturating_add(batch).min(range.chain_tip);
+fn set_open_ended_scan_end(range: &mut ScanRange, _options: &WalletSyncOptions) {
+    range.scan_end = range.chain_tip;
 }
 
-/// Plain incremental sync stays on [`WalletSyncOptions::incremental_batch`] blocks.
-/// `scan_to_tip` is left at the chain tip so one API sync can see a new payment.
-pub(crate) fn apply_incremental_batch_cap(range: &mut ScanRange, options: &WalletSyncOptions) {
-    if options.scan_to_tip || range.scan_start > range.scan_end {
-        return;
-    }
-    let batch = options.incremental_batch.max(1);
-    let capped = range.scan_start.saturating_add(batch).min(range.chain_tip);
-    if range.scan_end > capped {
-        range.scan_end = capped;
-    }
-}
+/// Kept so callers stay source-compatible. The 1,000-block window is no longer applied.
+/// Open sync ends at chain tip. An explicit `end_height` is the only bound.
+pub(crate) fn apply_incremental_batch_cap(_range: &mut ScanRange, _options: &WalletSyncOptions) {}
 
 /// Nym baseline hygiene (V3): rewind auto-resume starts with overlap + checkpoint snap.
 ///
@@ -483,13 +469,10 @@ pub fn resolve_scan_range(
 
     let scan_start = effective_start.unwrap_or_else(|| default_first_scan_start(config));
 
-    let batch = options.incremental_batch.max(1);
     let requested_end = if let Some(end) = options.end_height {
         end.max(scan_start)
-    } else if options.scan_to_tip || options.start_height.is_some() {
-        chain_tip
     } else {
-        scan_start.saturating_add(batch)
+        chain_tip
     };
 
     let scan_end = requested_end.min(chain_tip);
@@ -930,12 +913,12 @@ mod tests {
     }
 
     #[test]
-    fn incremental_caps_at_batch_size() {
+    fn open_sync_reaches_chain_tip() {
         let config = test_config(Some(3_050_000), "mainnet");
         let opts = WalletSyncOptions::default();
         let range = resolve_scan_range(&config, &opts, 3_060_000).unwrap();
         assert_eq!(range.scan_start, 3_050_001);
-        assert_eq!(range.scan_end, 3_051_001);
+        assert_eq!(range.scan_end, 3_060_000);
     }
 
     #[test]
@@ -965,12 +948,12 @@ mod tests {
     }
 
     #[test]
-    fn plain_sync_stays_on_the_thousand_block_window() {
+    fn plain_sync_is_not_cut_to_one_thousand_blocks() {
         let config = test_config(Some(3_500_000), "mainnet");
         let opts = WalletSyncOptions::default();
         let mut range = resolve_scan_range(&config, &opts, 3_510_000).unwrap();
         apply_incremental_batch_cap(&mut range, &opts);
-        assert_eq!(range.scan_end, 3_501_001);
+        assert_eq!(range.scan_end, 3_510_000);
     }
 
     #[test]

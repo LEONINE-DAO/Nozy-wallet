@@ -172,10 +172,7 @@ pub enum Commands {
             help = "Starting block height for scanning (default: last scanned height + 1)"
         )]
         start_height: Option<u32>,
-        #[arg(
-            long,
-            help = "Ending block height for scanning (default: if --start-height is set, chain tip; otherwise min(tip, start + 1000) for incremental sync)"
-        )]
+        #[arg(long, help = "Ending block height for scanning (default: chain tip)")]
         end_height: Option<u32>,
         #[arg(
             long,
@@ -1246,10 +1243,8 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
                     println!("{}", address);
                     println!("\n💡 Share this address to receive ZEC.");
                     println!("   After a deposit confirms on-chain, run:");
-                    println!("     nozy -m sync --to-tip");
-                    println!(
-                        "   Plain `sync` only advances ~1000 blocks; --to-tip scans through chain tip."
-                    );
+                    println!("     nozy sync");
+                    println!("   Sync scans from the last height through the current chain tip.");
                 }
                 Err(e) => {
                     println!("❌ Failed to generate address: {}", e);
@@ -1300,15 +1295,16 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
 
             let (wallet, _storage) = load_wallet().await?;
 
+            let scan_to_tip = to_tip || end_height.is_none();
             let options = nozy::WalletSyncOptions {
                 start_height,
                 end_height,
-                scan_to_tip: to_tip,
+                scan_to_tip,
                 zebra_url: Some(config.zebra_url.clone()),
                 ..nozy::WalletSyncOptions::default()
             };
 
-            if to_tip {
+            if scan_to_tip {
                 let chain_tip = ZebraClient::from_config(&config).get_block_count().await?;
                 let scan_start = start_height
                     .or_else(|| config.last_scan_height.map(|h| h.saturating_add(1)))
