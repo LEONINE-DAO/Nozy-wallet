@@ -165,7 +165,7 @@ pub struct SendTransactionRequest {
     pub amount_zatoshis: Option<u64>,
     pub memo: Option<String>,
     pub zebra_url: Option<String>,
-    /// `true` (default) pays 10× the `getstandardfee` conventional fee for inclusion.
+    /// `true` (default) pays the wallet priority fee (`PRIORITY_MULTIPLIER` × ZIP-317).
     #[serde(default = "default_send_priority")]
     pub priority: bool,
 }
@@ -834,7 +834,7 @@ pub async fn send_transaction(
 
 #[derive(Debug, Deserialize)]
 pub struct FeeEstimateQuery {
-    /// `true` (default) is the 10× inclusion fee. `false` is the ZIP-317 standard fee.
+    /// Reported on the response. The wallet estimate applies `PRIORITY_MULTIPLIER` either way.
     pub priority: Option<bool>,
     pub memo: Option<String>,
 }
@@ -856,11 +856,8 @@ pub async fn estimate_fee(
     let standard_zatoshis = nozy::estimate_orchard_send_fee_zatoshis(memo, false, block);
     let inclusion_zatoshis = nozy::estimate_orchard_send_fee_zatoshis(memo, true, block);
     let fee_zec = fee_zatoshis as f64 / 100_000_000.0;
-    let fee_source = if block.uses_node_marginal() {
-        "getstandardfee"
-    } else {
-        "local_schedule"
-    };
+    // FeeBlock follows the local ZIP-317 / ZIP 2009 schedule. It does not store a node quote.
+    let fee_source = "zip317_zip2009";
 
     Ok(ResponseJson(serde_json::json!({
         "fee_zatoshis": fee_zatoshis,
@@ -868,7 +865,7 @@ pub async fn estimate_fee(
         "standard_fee_zatoshis": standard_zatoshis,
         "inclusion_fee_zatoshis": inclusion_zatoshis,
         "priority": priority,
-        "inclusion_multiplier": nozy::INCLUSION_MULTIPLIER,
+        "inclusion_multiplier": nozy::PRIORITY_MULTIPLIER,
         "marginal_fee_zatoshis": block.marginal_fee(),
         "zip2009_active": block.zip2009_active(),
         "mined_block_height": block.height,

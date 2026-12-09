@@ -368,10 +368,7 @@ pub async fn lwd_compact_blocks(
     if q.end - q.start > COMPACT_HTTP_MAX_SPAN {
         return Err(error_response_with_code(
             StatusCode::BAD_REQUEST,
-            format!(
-                "range too large (max {} blocks inclusive span)",
-                COMPACT_HTTP_MAX_SPAN
-            ),
+            format!("range too large (max {COMPACT_HTTP_MAX_SPAN} blocks inclusive span)"),
             "LWD_INVALID",
         ));
     }
