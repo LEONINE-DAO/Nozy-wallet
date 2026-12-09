@@ -1,7 +1,12 @@
-/** Matches the phone send in `send_payment_via_lightwalletd` (ZIP-317 × 4, change output). */
-const MARGINAL_FEE_ZATS = 5_000;
+/** ZIP-317 grace actions. A normal send with change bills this many. */
 const GRACE_ACTIONS = 2;
-const PRIORITY_MULTIPLIER = 4;
+/** 10× inclusion boost. Standard fee uses 1. */
+export const INCLUSION_MULTIPLIER = 10;
+/**
+ * Fallback marginal fee when Zebra `getstandardfee` has not answered yet.
+ * 5,000 zats/action is the pre-ZIP-2009 rate, so a preview cannot underpay.
+ */
+const FALLBACK_MARGINAL_FEE_ZATS = 5_000;
 const ZATS_PER_ZEC = 100_000_000;
 
 function utf8Length(text: string): number {
@@ -17,12 +22,21 @@ function utf8Length(text: string): number {
 }
 
 /** Network fee in zatoshis for one shielded spend with a change output. */
-export function phoneSendFeeZats(memo: string): number {
+export function phoneSendFeeZats(
+  memo: string,
+  opts?: { priority?: boolean; marginalFeeZats?: number | null },
+): number {
   const memoLen = utf8Length(memo.trim());
   const memoChunks = memoLen === 0 ? 0 : Math.ceil(memoLen / 512);
   const logical = GRACE_ACTIONS + Math.max(0, memoChunks - 2);
   const billable = Math.max(logical, GRACE_ACTIONS);
-  return MARGINAL_FEE_ZATS * billable * PRIORITY_MULTIPLIER;
+  const quoted = opts?.marginalFeeZats;
+  const marginal =
+    quoted != null && Number.isFinite(quoted) && quoted > 0
+      ? Math.floor(quoted)
+      : FALLBACK_MARGINAL_FEE_ZATS;
+  const multiplier = opts?.priority === false ? 1 : INCLUSION_MULTIPLIER;
+  return marginal * billable * multiplier;
 }
 
 /** A lone comma is a decimal separator (`0,169` is 0.169 ZEC). */

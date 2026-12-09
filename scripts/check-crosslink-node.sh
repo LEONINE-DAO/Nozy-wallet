@@ -22,3 +22,12 @@ echo "=== rpc ==="
 curl -sS -H 'Content-Type: application/json' \
   --data '{"jsonrpc":"2.0","method":"getblockcount","params":[],"id":1}' \
   http://127.0.0.1:18232/ || echo "RPC failed"
+
+echo "=== deprecation (v16 stops after height 164184) ==="
+curl -sS -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","method":"getdeprecationinfo","params":[],"id":1}' \
+  http://127.0.0.1:18232/ || echo "getdeprecationinfo failed"
+
+echo
+echo "Weekly note: docs/operators/WEEKLY_STATUS.md"
+echo "Paste: nozy crosslink doctor"

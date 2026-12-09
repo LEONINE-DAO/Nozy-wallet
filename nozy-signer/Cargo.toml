@@ -1,0 +1,29 @@
+[package]
+name = "nozy-signer"
+version = "0.1.0"
+edition = "2021"
+description = "Air-gapped mainnet Orchard signer. Spend key stays on the device."
+license = "MIT"
+publish = false
+
+# Separate workspace so `nozy` is not feature-unified with `native`.
+[workspace]
+resolver = "2"
+
+[dependencies]
+nozy = { path = "../", default-features = false, features = ["signer"] }
+
+[dev-dependencies]
+zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
+
+# Match the root workspace pins. This crate is outside that workspace.
+[patch.crates-io]
+zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
+zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
+zcash_protocol = { path = "../third_party/zcash_protocol" }
+zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
+zcash_keys = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
+pczt = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
+
+[patch."https://github.com/zcash/librustzcash"]
+zcash_protocol = { path = "../third_party/zcash_protocol" }

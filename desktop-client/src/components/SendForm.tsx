@@ -26,6 +26,12 @@ import { walletApi } from "../lib/api";
 import { isWalletReadyForSend } from "../lib/syncHelpers";
 import type { AddressBookEntry, IronwoodDesktopStatusResponse } from "../lib/types";
 import {
+  classifyRecipientInput,
+  formatCheckingZnsLabel,
+  formatInvalidRecipientLabel,
+  formatUnresolvedZnsLabel,
+  formatValidAddressLabel,
+  formatValidZnsLabel,
   isLikelyZnsName,
   isUnifiedZcashAddress,
   normalizeUnifiedAddress,
@@ -87,21 +93,16 @@ function recipientNetworkError(
   recipient: string,
   network: "mainnet" | "testnet" | null,
 ): string | null {
-  const normalized = normalizeUnifiedAddress(recipient);
-  if (!normalized) return null;
-  // ZNS names are validated on commit (amount focus / review / send), not while typing.
-  if (isLikelyZnsName(normalized)) return null;
-  if (!isUnifiedZcashAddress(normalized)) {
-    return "Enter an Orchard unified address (u1… / utest1…) or a Zcash name (e.g. alice).";
-  }
-  if (network === "testnet" && !normalized.startsWith("utest1")) {
-    return "This wallet is on testnet. Recipients must use utest1… addresses. Switch network in Settings → Wallets & Accounts if you meant mainnet.";
-  }
-  if (network === "mainnet" && !normalized.startsWith("u1")) {
-    return "This wallet is on mainnet. Recipients must use u1… addresses. Use Settings → Wallets & Accounts to switch to testnet for utest1… recipients.";
-  }
+  const classified = classifyRecipientInput(recipient, network);
+  if (classified.kind === "invalid") return classified.message;
   return null;
 }
+
+type NameLookupState =
+  | { input: string; status: "resolving" }
+  | { input: string; status: "resolved"; name: string; address: string }
+  | { input: string; status: "unresolved"; name: string }
+  | { input: string; status: "error"; message: string };
 
 function sanitizeAmountInput(raw: string): string {
   const cleaned = raw.replace(/-/g, "").replace(/[^0-9.]/g, "");
@@ -247,10 +248,12 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
   const [resolvedRecipient, setResolvedRecipient] = useState<ResolvedRecipient | null>(null);
   const [znsResolving, setZnsResolving] = useState(false);
   const [znsMessage, setZnsMessage] = useState<string | null>(null);
+  const [nameLookup, setNameLookup] = useState<NameLookupState | null>(null);
   const [paymentRequestNote, setPaymentRequestNote] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [memo, setMemo] = useState("");
-  const [feeZec, setFeeZec] = useState(0.00015);
+  const [feeZec, setFeeZec] = useState(0.001);
+  const [fasterInclusion, setFasterInclusion] = useState(true);
   const [ironwoodMaxNoteZec, setIronwoodMaxNoteZec] = useState(0);
   const [ironwoodMaxNoteZat, setIronwoodMaxNoteZat] = useState(0);
   const [showMemo, setShowMemo] = useState(false);
@@ -392,11 +395,30 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
   const normalizedAddress = normalizeUnifiedAddress(address);
   const cachedResolution =
     resolvedRecipient && resolvedRecipient.input === address.trim() ? resolvedRecipient : null;
-  const addressValidationError = recipientNetworkError(address, activeNetwork);
+  const recipientClass = classifyRecipientInput(address, activeNetwork);
+  const addressValidationError =
+    recipientClass.kind === "invalid" ? recipientClass.message : null;
+  const liveNameLookup =
+    nameLookup && nameLookup.input === address.trim() ? nameLookup : null;
 
   const reviewDisabledReason = (() => {
     if (!normalizedAddress) return "Enter a recipient address or Zcash name.";
     if (addressValidationError) return addressValidationError;
+    if (recipientClass.kind === "likely_name") {
+      if (liveNameLookup?.status === "unresolved") {
+        return `No Zcash name registered for “${liveNameLookup.name}”.`;
+      }
+      if (liveNameLookup?.status === "error") {
+        return liveNameLookup.message;
+      }
+      if (
+        znsResolving ||
+        liveNameLookup?.status === "resolving" ||
+        (!cachedResolution && liveNameLookup?.status !== "resolved")
+      ) {
+        return "Resolving Zcash name…";
+      }
+    }
     if (znsResolving) return "Resolving Zcash name…";
     if (!Number.isFinite(amountValue) || amountValue <= 0) {
       return "Enter an amount greater than 0.";
@@ -418,10 +440,94 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
     }
   }, [pickContactOpen]);
 
+  /** Live Valid/Invalid for Zcash names (e.g. nozywallet.zec) after a short pause. */
+  useEffect(() => {
+    const trimmed = address.trim();
+    const classified = classifyRecipientInput(trimmed, activeNetwork);
+    if (classified.kind !== "likely_name") {
+      setNameLookup(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setNameLookup((prev) =>
+          prev?.input === trimmed && prev.status === "resolved"
+            ? prev
+            : { input: trimmed, status: "resolving" },
+        );
+        try {
+          const network = activeNetwork === "testnet" ? "testnet" : "mainnet";
+          const result = await resolveSendRecipient(trimmed, network);
+          if (cancelled) return;
+          if (result.kind === "name") {
+            const ua = result.registration.address;
+            const netErr = recipientNetworkError(ua, activeNetwork);
+            if (netErr) {
+              setResolvedRecipient(null);
+              setNameLookup({ input: trimmed, status: "error", message: netErr });
+              return;
+            }
+            setResolvedRecipient({
+              input: trimmed,
+              address: ua,
+              name: result.name,
+            });
+            setZnsMessage(`${result.name} → ${ua.slice(0, 12)}…`);
+            setNameLookup({
+              input: trimmed,
+              status: "resolved",
+              name: result.name,
+              address: ua,
+            });
+            return;
+          }
+          if (result.kind === "unresolved") {
+            setResolvedRecipient(null);
+            setNameLookup({
+              input: trimmed,
+              status: "unresolved",
+              name: result.name,
+            });
+            return;
+          }
+          if (result.kind === "address") {
+            setResolvedRecipient({ input: trimmed, address: result.address });
+            setNameLookup({
+              input: trimmed,
+              status: "resolved",
+              name: classified.name,
+              address: result.address,
+            });
+            return;
+          }
+          setResolvedRecipient(null);
+          setNameLookup({
+            input: trimmed,
+            status: "error",
+            message: result.message,
+          });
+        } catch (e) {
+          if (cancelled) return;
+          setResolvedRecipient(null);
+          setNameLookup({
+            input: trimmed,
+            status: "error",
+            message: formatErrorForDisplay(e, "Could not check Zcash name."),
+          });
+        }
+      })();
+    }, 450);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [address, activeNetwork]);
+
   useEffect(() => {
     let cancelled = false;
     walletApi
-      .estimateFee()
+      .estimateFee({ priority: fasterInclusion })
       .then((r) => {
         if (!cancelled && typeof r?.data === "number") setFeeZec(r.data);
       })
@@ -429,7 +535,7 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
     return () => {
       cancelled = true;
     };
-  }, [memo]);
+  }, [memo, fasterInclusion]);
 
   const handleSaveToContacts = async () => {
     const name = saveContactName.trim();
@@ -731,6 +837,7 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
         amount_zatoshis: amountZat,
         memo: memo || undefined,
         password: trimmedPassword || undefined,
+        priority: fasterInclusion,
       });
       stopSendProgress();
       if (!data.success) {
@@ -832,6 +939,7 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
         amount_zatoshis: amountZat,
         memo: memo || undefined,
         password: trimmedPassword || undefined,
+        priority: fasterInclusion,
       });
       setSendProgress({
         percent: 100,
@@ -946,7 +1054,8 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
             <span className="text-gray-500 dark:text-gray-400 text-sm">Fee</span>
             <div className="text-right">
               <span className="text-gray-900 dark:text-gray-100 font-medium text-sm">
-                {feeZec.toFixed(8)} {tokenSymbol} (priority ×4)
+                {feeZec.toFixed(8)} {tokenSymbol}{" "}
+                {fasterInclusion ? "(faster inclusion ×10)" : "(standard fee)"}
               </span>
               {fiatLine(feeZec) ? (
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
@@ -1213,21 +1322,32 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
               setPaymentRequestNote(null);
               setResolvedRecipient(null);
               setZnsMessage(null);
+              setNameLookup(null);
             }}
-            placeholder="u1…, Zcash name, or paste zcash:… ZIP-321 URI"
+            placeholder="u1…, Zcash name (alice / alice.zec), or zcash:… URI"
             rows={2}
             spellCheck={false}
             autoComplete="off"
-            className="min-h-[3.5rem] font-mono"
+            className={`min-h-[3.5rem] font-mono ${
+              addressValidationError || liveNameLookup?.status === "unresolved"
+                ? "border-rose-400 dark:border-rose-500"
+                : recipientClass.kind === "valid_address" ||
+                    liveNameLookup?.status === "resolved" ||
+                    cachedResolution?.name
+                  ? "border-emerald-400 dark:border-emerald-500"
+                  : ""
+            }`}
           />
         </div>
         {paymentRequestNote ? (
           <p className="text-xs text-primary ml-1">{paymentRequestNote}</p>
         ) : null}
         <p className="text-xs text-gray-500 dark:text-gray-400 ml-1">
-          Zcash names supported — enter a name like{" "}
-          <span className="font-medium">alice</span>. Paste a <span className="font-mono">zcash:</span>{" "}
-          URI from a QR (including ZGo). Do not paste zgo.cash page URLs.
+          Zcash names supported — try{" "}
+          <span className="font-medium">nozywallet.zec</span> or{" "}
+          <span className="font-medium">alice</span>. Optional{" "}
+          <span className="font-mono">.zec</span> / <span className="font-mono">.zcash</span>{" "}
+          suffixes work. Paste a <span className="font-mono">zcash:</span> URI from a QR.
         </p>
         {activeNetwork && (
           <p className="text-xs text-gray-500 dark:text-gray-400 ml-1">
@@ -1237,22 +1357,48 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
             </span>
           </p>
         )}
-        {(znsMessage || cachedResolution?.name) && !addressValidationError && (
-          <p
-            className={`text-sm ml-1 ${
-              cachedResolution?.name
-                ? "text-emerald-700 dark:text-emerald-300"
-                : "text-gray-600 dark:text-gray-300"
-            }`}
-          >
-            {cachedResolution?.name
-              ? `${cachedResolution.name} → ${cachedResolution.address.slice(0, 16)}…`
-              : znsMessage}
+        {recipientClass.kind === "valid_address" && (
+          <p className="text-sm ml-1 text-emerald-700 dark:text-emerald-300 font-medium">
+            {formatValidAddressLabel()}
+          </p>
+        )}
+        {recipientClass.kind === "likely_name" && liveNameLookup?.status === "resolving" && (
+          <p className="text-sm ml-1 text-gray-600 dark:text-gray-300">
+            {formatCheckingZnsLabel()}
+          </p>
+        )}
+        {recipientClass.kind === "likely_name" &&
+          (liveNameLookup?.status === "resolved" || cachedResolution?.name) && (
+            <p className="text-sm ml-1 text-emerald-700 dark:text-emerald-300 font-medium">
+              {liveNameLookup?.status === "resolved"
+                ? formatValidZnsLabel(liveNameLookup.name, liveNameLookup.address)
+                : formatValidZnsLabel(
+                    cachedResolution?.name ?? "",
+                    cachedResolution?.address ?? "",
+                  )}
+            </p>
+          )}
+        {recipientClass.kind === "likely_name" && liveNameLookup?.status === "unresolved" && (
+          <p className="text-sm ml-1 text-rose-700 dark:text-rose-300 font-medium">
+            {formatUnresolvedZnsLabel(liveNameLookup.name)}
+          </p>
+        )}
+        {recipientClass.kind === "likely_name" && liveNameLookup?.status === "error" && (
+          <p className="text-sm ml-1 text-amber-800 dark:text-amber-300">
+            {liveNameLookup.message}
           </p>
         )}
         {addressValidationError && (
-          <p className="text-sm text-amber-800 dark:text-amber-300 ml-1">{addressValidationError}</p>
+          <p className="text-sm ml-1 text-rose-700 dark:text-rose-300 font-medium">
+            {formatInvalidRecipientLabel(addressValidationError)}
+          </p>
         )}
+        {znsMessage &&
+          !addressValidationError &&
+          recipientClass.kind !== "likely_name" &&
+          recipientClass.kind !== "valid_address" && (
+            <p className="text-sm ml-1 text-gray-600 dark:text-gray-300">{znsMessage}</p>
+          )}
 
         {pickContactOpen && (
           <div className="rounded-xl border border-gray-200/60 dark:border-gray-700/60 bg-white/80 dark:bg-gray-800/80 p-3 space-y-1 max-h-48 overflow-y-auto">
@@ -1340,7 +1486,27 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
         )}
       </div>
 
-      <p className="text-sm text-gray-500 dark:text-gray-400 ml-1">Network fee (ZIP-317 × 4)</p>
+      <label className="flex items-start gap-3 rounded-xl border border-gray-200/70 dark:border-gray-700/60 bg-white/60 dark:bg-gray-800/40 px-3 py-3 cursor-pointer">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={fasterInclusion}
+          onChange={(e) => setFasterInclusion(e.target.checked)}
+        />
+        <span>
+          <span className="block text-sm font-medium text-gray-900 dark:text-gray-100">
+            Faster inclusion (10× standard fee)
+          </span>
+          <span className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+            Pays ten times the marginal fee reported by the node so the transaction is more likely
+            to be mined quickly. Uncheck to pay the standard fee.
+          </span>
+        </span>
+      </label>
+      <p className="text-sm text-gray-500 dark:text-gray-400 ml-1">
+        Network fee: {feeZec.toFixed(8)} {tokenSymbol}
+        {fasterInclusion ? " (10× standard)" : " (standard)"}
+      </p>
 
       <SendEgressCard compact />
 

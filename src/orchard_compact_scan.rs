@@ -60,6 +60,16 @@ fn load_progress() -> OrchardCompactScanProgress {
         .unwrap_or_default()
 }
 
+fn publish_note_scan_progress(height: u64, start: u64, end: u64) {
+    let path = get_wallet_data_dir().join("sync_progress.json");
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let body =
+        format!("{{\"phase\":\"scan\",\"height\":{height},\"start\":{start},\"end\":{end}}}\n");
+    let _ = fs::write(path, body);
+}
+
 fn save_progress(progress: &OrchardCompactScanProgress) -> NozyResult<()> {
     let path = progress_path();
     if let Some(parent) = path.parent() {
@@ -285,8 +295,13 @@ pub fn scan_orchard_wallet_from_compact_store(
         .map_err(|e| NozyError::Storage(format!("compact min height: {e}")))?
         .unwrap_or(end_height);
 
-    let mut notes = load_wallet_notes().unwrap_or_default();
-    let rescan = full_rescan || notes.is_empty();
+    let rescan = full_rescan || load_wallet_notes().unwrap_or_default().is_empty();
+    // A restore must not keep notes from a previous phrase or a scan that stopped at the tip.
+    let mut notes = if rescan {
+        Vec::new()
+    } else {
+        load_wallet_notes().unwrap_or_default()
+    };
     let progress = if rescan {
         OrchardCompactScanProgress::default()
     } else {
@@ -307,8 +322,10 @@ pub fn scan_orchard_wallet_from_compact_store(
         ..Default::default()
     };
     if start_height > end_height {
+        publish_note_scan_progress(end_height, start_height, end_height);
         return Ok((notes, totals));
     }
+    publish_note_scan_progress(start_height, start_height, end_height);
 
     let mut accounts: Vec<u32> = (0..=max_account).collect();
     if !accounts.contains(&0) {
@@ -367,10 +384,11 @@ pub fn scan_orchard_wallet_from_compact_store(
                     .map_err(|e| zeaking::error::ZeakingError::InvalidOperation(e.to_string()))?;
                 }
             }
-            if totals.blocks_scanned % 32 == 0 {
+            if totals.blocks_scanned == 1 || totals.blocks_scanned % 32 == 0 {
                 let _ = save_progress(&OrchardCompactScanProgress {
                     last_scanned_height: height,
                 });
+                publish_note_scan_progress(height, start_height, end_height);
             }
             Ok(())
         })
@@ -380,6 +398,7 @@ pub fn scan_orchard_wallet_from_compact_store(
     save_progress(&OrchardCompactScanProgress {
         last_scanned_height: end_height,
     })?;
+    publish_note_scan_progress(end_height, start_height, end_height);
     let _ = wallet_unspent_balance_zatoshis(&notes);
     Ok((notes, totals))
 }

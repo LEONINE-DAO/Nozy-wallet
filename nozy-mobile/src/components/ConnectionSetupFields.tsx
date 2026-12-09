@@ -28,11 +28,9 @@ export function ConnectionSetupFields({
   return (
     <>
       <Text style={styles.hint}>
-        Nozy keeps keys on this phone. Compact sync uses the Nozy server
-        (https://lwd.nozywallet.org:443) or a node on your home network.
-        Other servers, including zec.rocks, are not used. Optional: connect
-        your own nozywallet-api (home PC) under Advanced — never a shared
-        hosted wallet.
+        Keys stay on this phone. Sync uses the Nozy server or a node on your
+        home network. Optional: connect your own wallet API on a PC — never a
+        shared hosted wallet.
       </Text>
       <Input
         label="API server URL"

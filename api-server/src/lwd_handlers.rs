@@ -291,7 +291,8 @@ pub async fn lwd_compact_treestate(
             "finalState": ts.orchard_tree,
             "finalRoot": orchard_anchor,
         } },
-        "ironwood": { "commitments": { "finalState": ts.orchard_tree } },
+        "ironwood": { "commitments": { "finalState": ts.ironwood_tree } },
+        "ironwood_tree": ts.ironwood_tree,
     })))
 }
 
@@ -367,10 +368,7 @@ pub async fn lwd_compact_blocks(
     if q.end - q.start > COMPACT_HTTP_MAX_SPAN {
         return Err(error_response_with_code(
             StatusCode::BAD_REQUEST,
-            format!(
-                "range too large (max {} blocks inclusive span)",
-                COMPACT_HTTP_MAX_SPAN
-            ),
+            format!("range too large (max {COMPACT_HTTP_MAX_SPAN} blocks inclusive span)"),
             "LWD_INVALID",
         ));
     }

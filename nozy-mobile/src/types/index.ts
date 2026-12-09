@@ -50,6 +50,10 @@ export type FeeEstimateResponse = {
   fee_zatoshis: number;
   fee_zec: number;
   priority: boolean;
+  standard_fee_zatoshis?: number;
+  inclusion_fee_zatoshis?: number;
+  marginal_fee_zatoshis?: number;
+  inclusion_multiplier?: number;
   expiry_delta_blocks?: number;
   fee_source?: string;
   estimated_at?: string;

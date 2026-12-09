@@ -7,14 +7,15 @@
 use crate::error::{NozyError, NozyResult};
 use crate::fee_policy::PilotSendOptions;
 use crate::hd_wallet::HDWallet;
+use crate::ironwood::IronwoodAwareMainNetwork;
 use crate::notes::SpendableNote;
+use crate::nu8::Nu8AwareTestNetwork;
 use crate::orchard_tx::{select_single_spend_note, OrchardWitnessProvider};
 use crate::paths::get_wallet_data_dir;
 use crate::zebra_integration::ZebraClient;
-use orchard::keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey};
+use orchard::keys::{FullViewingKey, Scope};
 use pczt::roles::{
-    creator::Creator, io_finalizer::IoFinalizer, prover::Prover, signer::Signer,
-    tx_extractor::TransactionExtractor,
+    creator::Creator, io_finalizer::IoFinalizer, prover::Prover, tx_extractor::TransactionExtractor,
 };
 use pczt::Pczt;
 use rand::rngs::OsRng;
@@ -30,8 +31,11 @@ use zcash_protocol::consensus::{BlockHeight, MainNetwork, NetworkType, Parameter
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
-pub const UR_TYPE_ZCASH_PCZT: &str = "zcash-pczt";
-pub const DEFAULT_UR_FRAGMENT_SIZE: usize = 200;
+pub use crate::pczt_airgap::{
+    decode_pczt_ur_frames, encode_pczt_ur_frames, export_ufvk_from_wallet,
+    orchard_spending_key_from_wallet, redact_pczt_for_signer, sign_pczt_orchard_spends,
+    unwrap_pczt_cbor, validate_ufvk, wrap_pczt_cbor, DEFAULT_UR_FRAGMENT_SIZE, UR_TYPE_ZCASH_PCZT,
+};
 
 static ORCHARD_PROVING_KEY: OnceLock<orchard::circuit::ProvingKey> = OnceLock::new();
 
@@ -116,32 +120,6 @@ impl FeeRule for FixedFeeRule {
     }
 }
 
-/// Strip local-wallet metadata before sending PCZT to Keystone (matches zafu/zcli redaction).
-pub fn redact_pczt_for_signer(pczt: Pczt) -> Pczt {
-    pczt::roles::redactor::Redactor::new(pczt)
-        .redact_global_with(|mut g| {
-            g.clear_proprietary();
-        })
-        .redact_orchard_with(|mut o| {
-            o.redact_actions(|mut a| {
-                a.clear_spend_witness();
-                a.clear_spend_zip32_derivation();
-                a.clear_spend_dummy_sk();
-                a.clear_spend_proprietary();
-                a.clear_output_zip32_derivation();
-                a.clear_output_user_address();
-                a.clear_output_proprietary();
-            });
-        })
-        .redact_transparent_with(|mut t| {
-            t.redact_outputs(|mut o| {
-                o.clear_user_address();
-                o.clear_proprietary();
-            });
-        })
-        .finish()
-}
-
 fn orchard_fvk_for_send(
     _wallet: &HDWallet,
     keystone: &KeystoneWalletConfig,
@@ -162,54 +140,6 @@ fn orchard_fvk_for_send(
     Ok(FullViewingKey::from(&spendable.spending_key))
 }
 
-/// Export the wallet's Orchard UFVK (ZIP-316) for Keystone pairing.
-pub fn export_ufvk_from_wallet(wallet: &HDWallet, network: NetworkType) -> NozyResult<String> {
-    use zcash_keys::keys::UnifiedSpendingKey;
-    use zip32::AccountId;
-
-    let seed_bytes = wallet.get_mnemonic_object().to_seed("").to_vec();
-    let account = AccountId::try_from(0)
-        .map_err(|e| NozyError::KeyDerivation(format!("Invalid account ID: {e:?}")))?;
-
-    match network {
-        NetworkType::Main => {
-            let usk =
-                UnifiedSpendingKey::from_seed(&MainNetwork, &seed_bytes, account).map_err(|e| {
-                    NozyError::KeyDerivation(format!(
-                        "Failed to derive unified spending key: {e:?}"
-                    ))
-                })?;
-            Ok(usk.to_unified_full_viewing_key().encode(&MainNetwork))
-        }
-        NetworkType::Test | NetworkType::Regtest => {
-            let usk =
-                UnifiedSpendingKey::from_seed(&TestNetwork, &seed_bytes, account).map_err(|e| {
-                    NozyError::KeyDerivation(format!(
-                        "Failed to derive unified spending key: {e:?}"
-                    ))
-                })?;
-            Ok(usk.to_unified_full_viewing_key().encode(&TestNetwork))
-        }
-    }
-}
-
-/// Validate and store a Keystone-imported UFVK.
-pub fn validate_ufvk(ufvk: &str, network: NetworkType) -> NozyResult<()> {
-    let ufvk = match network {
-        NetworkType::Main => UnifiedFullViewingKey::decode(&MainNetwork, ufvk),
-        NetworkType::Test | NetworkType::Regtest => {
-            UnifiedFullViewingKey::decode(&TestNetwork, ufvk)
-        }
-    }
-    .map_err(|e| NozyError::InvalidOperation(format!("Invalid UFVK: {e}")))?;
-    if ufvk.orchard().is_none() {
-        return Err(NozyError::InvalidOperation(
-            "UFVK must include an Orchard receiver for NozyWallet".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 /// Build a proved, IO-finalized PCZT ready for Keystone signing.
 pub async fn build_keystone_send_pczt(
     zebra: &ZebraClient,
@@ -224,6 +154,7 @@ pub async fn build_keystone_send_pczt(
     pilot: PilotSendOptions,
     network: NetworkType,
 ) -> NozyResult<KeystonePcztBuild> {
+    crate::nu8::prepare_nu8_for(network).await;
     let tip_height = zebra.get_best_block_height().await?;
     let orchard_zat: u64 = spendable_notes
         .iter()
@@ -296,7 +227,7 @@ pub async fn build_keystone_send_pczt(
 
     let pczt = match network {
         NetworkType::Main => {
-            let mut builder = Builder::new(MainNetwork, target_height, build_config);
+            let mut builder = Builder::new(IronwoodAwareMainNetwork, target_height, build_config);
             builder
                 .add_orchard_spend::<NozyError>(
                     fvk.clone(),
@@ -336,7 +267,7 @@ pub async fn build_keystone_send_pczt(
             })?
         }
         NetworkType::Test | NetworkType::Regtest => {
-            let mut builder = Builder::new(TestNetwork, target_height, build_config);
+            let mut builder = Builder::new(Nu8AwareTestNetwork, target_height, build_config);
             builder
                 .add_orchard_spend::<NozyError>(
                     fvk.clone(),
@@ -436,56 +367,6 @@ pub fn extract_signed_tx_from_pczt_bytes(pczt_bytes: &[u8]) -> NozyResult<Keysto
     })
 }
 
-/// Derive the default-account Orchard spending key (ZIP-32 coin type 133).
-pub fn orchard_spending_key_from_wallet(wallet: &HDWallet) -> NozyResult<SpendingKey> {
-    use zip32::AccountId;
-
-    let seed_bytes = wallet.get_mnemonic_object().to_seed("");
-    let account = AccountId::try_from(0)
-        .map_err(|e| NozyError::KeyDerivation(format!("Invalid account ID: {e:?}")))?;
-    SpendingKey::from_zip32_seed(&seed_bytes, 133, account).map_err(|e| {
-        NozyError::KeyDerivation(format!("Failed to derive Orchard spending key: {e:?}"))
-    })
-}
-
-/// Add Orchard spend authorization signatures to a proved, IO-finalized PCZT.
-pub fn sign_pczt_orchard_spends(
-    pczt_bytes: &[u8],
-    spending_key: &SpendingKey,
-) -> NozyResult<Vec<u8>> {
-    let pczt = Pczt::parse(pczt_bytes)
-        .map_err(|e| NozyError::InvalidOperation(format!("PCZT parse failed: {e:?}")))?;
-
-    let action_count = pczt.orchard().actions().len();
-    if action_count == 0 {
-        return Err(NozyError::InvalidOperation(
-            "PCZT has no Orchard actions to sign".to_string(),
-        ));
-    }
-
-    let ask = SpendAuthorizingKey::from(spending_key);
-    let mut signer = Signer::new(pczt)
-        .map_err(|e| NozyError::InvalidOperation(format!("PCZT signer init failed: {e:?}")))?;
-
-    let mut signed_any = false;
-    for index in 0..action_count {
-        if signer.sign_orchard(index, &ask).is_ok() {
-            signed_any = true;
-        }
-    }
-
-    if !signed_any {
-        return Err(NozyError::InvalidOperation(
-            "No Orchard spend signatures were applied (check PCZT and spending key)".to_string(),
-        ));
-    }
-
-    signer
-        .finish()
-        .serialize()
-        .map_err(|e| NozyError::InvalidOperation(format!("PCZT serialize failed: {e:?}")))
-}
-
 /// Build a portable co-sign request file payload from a PCZT build result.
 pub fn prepared_send_from_build(
     recipient: &str,
@@ -502,127 +383,6 @@ pub fn prepared_send_from_build(
         pczt_hex: hex::encode(&build.pczt_bytes),
         created_at: chrono::Utc::now().to_rfc3339(),
     }
-}
-
-/// CBOR map `{1: bytes}` envelope expected by Keystone `zcash-pczt` UR type.
-pub fn wrap_pczt_cbor(pczt_bytes: &[u8]) -> Vec<u8> {
-    let mut cbor = Vec::with_capacity(pczt_bytes.len() + 8);
-    cbor.push(0xa1); // map(1)
-    cbor.push(0x01); // key 1
-    encode_cbor_bytes(pczt_bytes, &mut cbor);
-    cbor
-}
-
-pub fn unwrap_pczt_cbor(cbor: &[u8]) -> NozyResult<Vec<u8>> {
-    if cbor.len() < 3 || cbor[0] != 0xa1 {
-        return Err(NozyError::InvalidOperation(
-            "Invalid PCZT CBOR envelope (expected map)".to_string(),
-        ));
-    }
-    if cbor[1] != 0x01 {
-        return Err(NozyError::InvalidOperation(
-            "Invalid PCZT CBOR envelope (expected key 1)".to_string(),
-        ));
-    }
-    decode_cbor_bytes(&cbor[2..])
-}
-
-fn encode_cbor_bytes(data: &[u8], out: &mut Vec<u8>) {
-    let len = data.len();
-    if len <= 23 {
-        out.push(0x40 + len as u8);
-    } else if len <= 255 {
-        out.push(0x58);
-        out.push(len as u8);
-    } else if len <= 65535 {
-        out.push(0x59);
-        out.extend_from_slice(&(len as u16).to_be_bytes());
-    } else {
-        out.push(0x5a);
-        out.extend_from_slice(&(len as u32).to_be_bytes());
-    }
-    out.extend_from_slice(data);
-}
-
-fn decode_cbor_bytes(cbor: &[u8]) -> NozyResult<Vec<u8>> {
-    if cbor.is_empty() {
-        return Err(NozyError::InvalidOperation(
-            "Truncated CBOR bytes field".to_string(),
-        ));
-    }
-    let (len, header_len) = match cbor[0] {
-        b if (0x40..=0x57).contains(&b) => ((b - 0x40) as usize, 1),
-        0x58 if cbor.len() >= 2 => (cbor[1] as usize, 2),
-        0x59 if cbor.len() >= 3 => (u16::from_be_bytes([cbor[1], cbor[2]]) as usize, 3),
-        0x5a if cbor.len() >= 5 => (
-            u32::from_be_bytes([cbor[1], cbor[2], cbor[3], cbor[4]]) as usize,
-            5,
-        ),
-        _ => {
-            return Err(NozyError::InvalidOperation(
-                "Unsupported CBOR bytes prefix".to_string(),
-            ))
-        }
-    };
-    let start: usize = header_len;
-    let end = start.saturating_add(len);
-    if end > cbor.len() {
-        return Err(NozyError::InvalidOperation(
-            "Truncated CBOR bytes payload".to_string(),
-        ));
-    }
-    Ok(cbor[start..end].to_vec())
-}
-
-/// Encode PCZT bytes as BC-UR frames (`zcash-pczt`).
-pub fn encode_pczt_ur_frames(pczt_bytes: &[u8], fragment_size: usize) -> NozyResult<Vec<String>> {
-    let cbor = wrap_pczt_cbor(pczt_bytes);
-    if fragment_size == 0 || cbor.len() <= fragment_size {
-        return Ok(vec![ur::ur::encode(
-            &cbor,
-            &ur::ur::Type::Custom(UR_TYPE_ZCASH_PCZT),
-        )]);
-    }
-    let mut encoder = ur::ur::Encoder::new(&cbor, fragment_size, UR_TYPE_ZCASH_PCZT)
-        .map_err(|e| NozyError::InvalidOperation(format!("UR encoder: {e:?}")))?;
-    let count = encoder.fragment_count();
-    let mut parts = Vec::with_capacity(count.saturating_mul(2));
-    for _ in 0..count.saturating_mul(2) {
-        parts.push(
-            encoder
-                .next_part()
-                .map_err(|e| NozyError::InvalidOperation(format!("UR part: {e:?}")))?,
-        );
-    }
-    Ok(parts)
-}
-
-/// Decode BC-UR frames back into raw PCZT bytes.
-pub fn decode_pczt_ur_frames(parts: &[String]) -> NozyResult<Vec<u8>> {
-    if parts.is_empty() {
-        return Err(NozyError::InvalidOperation(
-            "No UR parts provided".to_string(),
-        ));
-    }
-    let cbor = if parts.len() == 1 {
-        ur::ur::decode(&parts[0])
-            .map_err(|e| NozyError::InvalidOperation(format!("UR decode: {e:?}")))?
-            .1
-    } else {
-        let mut decoder = ur::ur::Decoder::default();
-        for part in parts {
-            decoder
-                .receive(part)
-                .map_err(|e| NozyError::InvalidOperation(format!("UR decode: {e:?}")))?;
-        }
-        decoder
-            .message()
-            .map_err(|e| NozyError::InvalidOperation(format!("UR message incomplete: {e:?}")))?
-            .ok_or_else(|| {
-                NozyError::InvalidOperation("UR decoder returned no message".to_string())
-            })?
-    };
-    unwrap_pczt_cbor(&cbor)
 }
 
 pub fn pending_send_path() -> PathBuf {
@@ -656,26 +416,4 @@ pub fn clear_pending_send() -> NozyResult<()> {
             .map_err(|e| NozyError::Storage(format!("Remove pending send: {e}")))?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cbor_pczt_roundtrip() {
-        let payload = b"pczt-test-bytes-12345";
-        let cbor = wrap_pczt_cbor(payload);
-        let decoded = unwrap_pczt_cbor(&cbor).unwrap();
-        assert_eq!(decoded, payload);
-    }
-
-    #[test]
-    fn ur_single_frame_roundtrip() {
-        let pczt = b"sample-pczt";
-        let frames = encode_pczt_ur_frames(pczt, 0).unwrap();
-        assert_eq!(frames.len(), 1);
-        let decoded = decode_pczt_ur_frames(&frames).unwrap();
-        assert_eq!(decoded, pczt);
-    }
 }

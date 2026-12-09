@@ -8,6 +8,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
 use crate::compact::decode_compact_block;
+use crate::limits::RangeGuard;
 use crate::proto::compact_tx_streamer_server::{CompactTxStreamer, CompactTxStreamerServer};
 use crate::proto::{
     self, BlockId, BlockRange, ChainSpec, Empty, GetAddressUtxosArg, GetAddressUtxosReplyList,
@@ -25,9 +26,37 @@ pub struct ServeState {
     pub node_kind: &'static str,
     pub vendor: String,
     pub version: String,
+    pub range_guard: Arc<RangeGuard>,
 }
 
 impl ServeState {
+    /// JSON body for `GET /health`. Heights only — no RPC credentials.
+    pub async fn health_json(&self) -> (u16, String) {
+        let node = self.node.read().await.clone();
+        match self.store.max_height() {
+            Ok(indexed) => (
+                200,
+                serde_json::json!({
+                    "status": "ok",
+                    "vendor": self.vendor,
+                    "version": self.version,
+                    "chain": node.chain,
+                    "indexed_height": indexed,
+                    "node_blocks": node.blocks,
+                })
+                .to_string(),
+            ),
+            Err(e) => (
+                503,
+                serde_json::json!({
+                    "status": "degraded",
+                    "error": e.to_string(),
+                })
+                .to_string(),
+            ),
+        }
+    }
+
     pub fn into_service(self) -> CompactTxStreamerServer<Self> {
         CompactTxStreamerServer::new(self)
     }
@@ -88,6 +117,10 @@ impl CompactTxStreamer for ServeState {
         &self,
         request: Request<BlockRange>,
     ) -> Result<Response<Self::GetBlockRangeStream>, Status> {
+        let peer = request
+            .remote_addr()
+            .map(|addr| addr.ip().to_string())
+            .unwrap_or_else(|| "unknown".to_string());
         let range = request.into_inner();
         let start = range.start.map(|b| b.height).unwrap_or(0);
         let end = range.end.map(|b| b.height).unwrap_or(0);
@@ -95,6 +128,9 @@ impl CompactTxStreamer for ServeState {
             return Err(Status::invalid_argument(format!(
                 "end {end} < start {start}"
             )));
+        }
+        if let Err(deny) = self.range_guard.check(&peer, start, end) {
+            return Err(Status::resource_exhausted(deny.to_string()));
         }
         let store = Arc::clone(&self.store);
         let (tx, rx) = tokio::sync::mpsc::channel(32);
@@ -144,6 +180,8 @@ impl CompactTxStreamer for ServeState {
             zcashd_build: node.build.clone(),
             zcashd_subversion: format!("{} {}", self.node_kind, node.subversion),
             donation_address: String::new(),
+            upgrade_name: String::new(),
+            upgrade_height: 0,
         }))
     }
 
@@ -165,9 +203,30 @@ impl CompactTxStreamer for ServeState {
 
     async fn get_transaction(
         &self,
-        _request: Request<proto::TxFilter>,
+        request: Request<proto::TxFilter>,
     ) -> Result<Response<RawTransaction>, Status> {
-        Err(unimplemented("GetTransaction"))
+        let filter = request.into_inner();
+        if filter.hash.len() != 32 {
+            if filter.hash.is_empty() && filter.block.is_some() {
+                return Err(Status::unimplemented(
+                    "GetTransaction by block and index is not implemented; pass a 32-byte hash",
+                ));
+            }
+            return Err(Status::invalid_argument(
+                "GetTransaction hash must be 32 bytes",
+            ));
+        }
+        let txid = hex::encode(&filter.hash);
+        match self.rpc.get_raw_transaction(&txid).await {
+            Ok(Some(tx)) => Ok(Response::new(RawTransaction {
+                data: tx.data,
+                height: tx.height,
+            })),
+            Ok(None) => Err(Status::not_found(format!(
+                "transaction {txid} is not in the mempool or main chain"
+            ))),
+            Err(e) => Err(Status::unavailable(e.to_string())),
+        }
     }
 
     async fn send_transaction(

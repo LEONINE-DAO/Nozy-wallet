@@ -77,7 +77,7 @@ pub fn staking_day_at_with_params(height: u32, cycle: u32, window: u32) -> Staki
 }
 
 /// `wallet_staking_positions` returns `pk` as JSON byte-reversed PubKeyID.
-/// `getbondinfo` expects the native (reversed-back) hex key.
+/// From monolith v20, `getbondinfo` takes that same form. v19 wanted it reversed back.
 pub fn reverse_bond_pk_hex(pk_hex: &str) -> NozyResult<String> {
     let hex = pk_hex.trim().trim_start_matches("0x");
     let bytes = hex::decode(hex).map_err(|e| {

@@ -49,6 +49,23 @@ pub struct IndexerConfig {
     #[arg(long, env = "NOZY_SYNC_ENGINE_BACKFILL", default_value_t = 500)]
     pub backfill: u64,
 
+    /// HTTP `GET /health` listen address. `off` disables it.
+    #[arg(
+        long,
+        env = "NOZY_SYNC_ENGINE_HEALTH_BIND",
+        default_value = "127.0.0.1:9068"
+    )]
+    pub health_bind: String,
+
+    /// Max blocks in one `GetBlockRange`. `0` means no cap (local default).
+    /// Public staging should set this to `2000` to match Zeaking's sync chunk.
+    #[arg(long, env = "NOZY_SYNC_ENGINE_MAX_BLOCK_RANGE", default_value_t = 0)]
+    pub max_block_range: u64,
+
+    /// Max `GetBlockRange` calls per minute per TCP peer. `0` means no cap.
+    #[arg(long, env = "NOZY_SYNC_ENGINE_RANGE_RPM", default_value_t = 0)]
+    pub range_rpm: u32,
+
     /// Log filter (RUST_LOG override).
     #[arg(long, env = "RUST_LOG", default_value = "info")]
     pub rust_log: String,
@@ -80,6 +97,18 @@ impl IndexerConfig {
         if self.poll_ms == 0 {
             return Err(IndexerError::Config("poll_ms must be > 0".into()));
         }
+        self.health_addr()?;
         Ok(())
+    }
+
+    /// `None` when health is disabled (`off` or empty).
+    pub fn health_addr(&self) -> IndexerResult<Option<SocketAddr>> {
+        let raw = self.health_bind.trim();
+        if raw.is_empty() || raw.eq_ignore_ascii_case("off") {
+            return Ok(None);
+        }
+        raw.parse::<SocketAddr>()
+            .map(Some)
+            .map_err(|e| IndexerError::Config(format!("health bind {raw}: {e}")))
     }
 }

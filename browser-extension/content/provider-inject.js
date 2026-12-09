@@ -99,6 +99,51 @@
   window.ethereum = provider;
   window.nozy = provider;
 
+  function markNozy() {
+    const root = document.documentElement;
+    if (!root) return;
+    root.dataset.nozyWallet = "1";
+    root.dataset.nozyExtensionId = chrome.runtime.id;
+  }
+  markNozy();
+  document.addEventListener("DOMContentLoaded", markNozy);
+
+  // A zcash: link is an OS protocol. On this PC that opens Zingo, not Nozy.
+  // Keep the click in the extension.
+  document.addEventListener(
+    "click",
+    (event) => {
+      const target = event.target;
+      const el = target && target.closest ? target.closest("[data-zcash-uri], a[href]") : null;
+      const uri = el ? el.getAttribute("data-zcash-uri") || el.getAttribute("href") || "" : "";
+      if (!el) return;
+      if (!/^zcash:/i.test(uri)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      el.dataset.nozyOpening = "1";
+      const report = (data) => {
+        const note = document.getElementById("note");
+        if (note) note.textContent = data.ok ? "Nozy Wallet opened." : (data.lastError || data.responseError || "NozyWallet did not open.");
+      };
+      chrome.runtime.sendMessage(
+        {
+          type: "NOZY_REQUEST",
+          method: "zcash_openPayment",
+          params: { uri },
+          origin: location.origin
+        },
+        (response) => {
+          report({
+            lastError: (chrome.runtime.lastError && chrome.runtime.lastError.message) || "",
+            responseError: (response && response.error && response.error.message) || "",
+            ok: !!(response && response.result === true)
+          });
+        }
+      );
+    },
+    true
+  );
+
   window.dispatchEvent(new Event("ethereum#initialized"));
   // Ask wallets to announce as per EIP-6963.
   window.addEventListener("eip6963:requestProvider", () => {

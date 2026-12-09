@@ -17,7 +17,7 @@ use orchard::{
     Address as OrchardAddress,
 };
 use zcash_address::unified::{Address as UnifiedAddress, Encoding, Receiver};
-use zcash_protocol::consensus::NetworkType;
+use zcash_protocol::consensus::{NetworkConstants, NetworkType};
 use zip32::AccountId;
 
 /// Viewing keys for one ZIP-32 account. Derive once per scan batch, not once per action.
@@ -175,6 +175,17 @@ impl HDWallet {
         self.create_unified_address(orchard_address, sapling_raw.as_ref(), network)
     }
 
+    /// BIP44 transparent P2PKH address, `m/44'/<coin_type>'/0'/0/0`.
+    ///
+    /// Testnet coin type is 1, so the address starts with `tm`. This is the
+    /// address a faucet can pay. It is not part of the shielded unified address.
+    #[cfg(feature = "native")]
+    pub fn transparent_p2pkh_address(&self, network: NetworkType) -> NozyResult<String> {
+        let path = format!("m/44'/{}'/0'/0/0", network.coin_type());
+        let key = self.derive_key(&path)?;
+        Ok(p2pkh_from_pubkey(&key.public_key().to_bytes(), network))
+    }
+
     pub fn generate_multiple_addresses(
         &self,
         account: u32,
@@ -212,15 +223,15 @@ impl HDWallet {
 
     /// Account-default Sapling payment address bytes for UA receivers (Phase 3).
     ///
-    /// Uses the first valid ZIP-32 diversifier at/after index 0 for `account`. Native
-    /// builds only — non-native stays Orchard-only.
-    #[cfg(feature = "native")]
+    /// Uses the first valid ZIP-32 diversifier at/after index 0 for `account`.
+    /// Builds without `native` or `signer` stay Orchard-only.
+    #[cfg(any(feature = "native", feature = "signer"))]
     fn sapling_receiver_bytes(&self, seed: &[u8], account: u32) -> NozyResult<Option<[u8; 43]>> {
         let keys = crate::sapling_keys::derive_sapling_account_keys(seed, account, 0)?;
         Ok(Some(keys.payment_address.to_bytes()))
     }
 
-    #[cfg(not(feature = "native"))]
+    #[cfg(not(any(feature = "native", feature = "signer")))]
     fn sapling_receiver_bytes(&self, _seed: &[u8], _account: u32) -> NozyResult<Option<[u8; 43]>> {
         Ok(None)
     }
@@ -655,6 +666,53 @@ impl HDWallet {
     }
 }
 
+#[cfg(feature = "native")]
+fn p2pkh_from_pubkey(pubkey: &[u8], network: NetworkType) -> String {
+    use ripemd::Ripemd160;
+    use sha2::{Digest, Sha256};
+
+    let sha = Sha256::digest(pubkey);
+    let hash = Ripemd160::digest(sha);
+    let hash160: [u8; 20] = hash.into();
+    p2pkh_from_hash160(&hash160, network)
+}
+
+#[cfg(feature = "native")]
+fn p2pkh_from_hash160(hash160: &[u8; 20], network: NetworkType) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut payload = Vec::with_capacity(26);
+    payload.extend_from_slice(&network.b58_pubkey_address_prefix());
+    payload.extend_from_slice(hash160);
+    let checksum = Sha256::digest(Sha256::digest(&payload));
+    payload.extend_from_slice(&checksum[..4]);
+    base58_encode(&payload)
+}
+
+#[cfg(feature = "native")]
+fn base58_encode(data: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let zeros = data.iter().take_while(|byte| **byte == 0).count();
+    let mut digits = Vec::new();
+    for byte in data {
+        let mut carry = u32::from(*byte);
+        for digit in digits.iter_mut() {
+            carry += u32::from(*digit) * 256;
+            *digit = (carry % 58) as u8;
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push((carry % 58) as u8);
+            carry /= 58;
+        }
+    }
+    let mut out = "1".repeat(zeros);
+    for digit in digits.iter().rev() {
+        out.push(ALPHABET[*digit as usize] as char);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,5 +750,34 @@ mod tests {
         assert_ne!(first, second);
         assert!(first.starts_with("u1"));
         assert!(second.starts_with("u1"));
+    }
+
+    #[test]
+    fn testnet_p2pkh_matches_the_faucet_script() {
+        let hash160: [u8; 20] = hex::decode("5631f4d866ad3cee7772d437c6e72d18178173ae")
+            .expect("hash160")
+            .try_into()
+            .expect("20 bytes");
+        let address = p2pkh_from_hash160(&hash160, NetworkType::Test);
+        assert_eq!(address, "tmHa7HhhD4JEKH5tRfYCqKWh2kyDnz1sXYA");
+        let parsed: zcash_address::ZcashAddress = address.parse().expect("address parses");
+        assert_eq!(parsed.encode(), address);
+    }
+
+    #[test]
+    fn transparent_address_follows_network_prefix() {
+        let wallet = HDWallet::from_mnemonic(
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        )
+        .expect("test mnemonic");
+        let testnet = wallet
+            .transparent_p2pkh_address(NetworkType::Test)
+            .expect("testnet address");
+        let mainnet = wallet
+            .transparent_p2pkh_address(NetworkType::Main)
+            .expect("mainnet address");
+        assert!(testnet.starts_with("tm"));
+        assert!(mainnet.starts_with("t1"));
+        assert_ne!(testnet, mainnet);
     }
 }

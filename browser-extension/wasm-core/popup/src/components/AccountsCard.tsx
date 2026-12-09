@@ -2,6 +2,127 @@ import { useCallback, useEffect, useState } from "react";
 import { extensionApi, type WalletAccount } from "../lib/extensionApi";
 import { Button, Callout, Card, Hint, Input, SectionTitle } from "./ui";
 
+/** Compact account picker for the home screen and full-wallet header. */
+export function AccountSwitcher({
+  unlocked,
+  onChanged,
+  onManage,
+  align = "left"
+}: {
+  unlocked: boolean;
+  onChanged?: () => void;
+  onManage?: () => void;
+  align?: "left" | "right";
+}) {
+  const [accounts, setAccounts] = useState<WalletAccount[]>([]);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const listed = await extensionApi.walletListAccounts();
+    setAccounts(listed.accounts);
+    setActiveIndex(listed.activeIndex);
+  }, []);
+
+  useEffect(() => {
+    void load().catch((e: unknown) => {
+      setError(e instanceof Error ? e.message : "Could not load accounts");
+    });
+  }, [load, unlocked]);
+
+  const active = accounts.find((account) => account.index === activeIndex) ?? accounts[0];
+
+  async function switchAccount(index: number) {
+    if (!unlocked || index === activeIndex) {
+      setOpen(false);
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      const next = await extensionApi.walletSetActiveAccount(index);
+      setAccounts(next.accounts);
+      setActiveIndex(next.activeIndex);
+      setOpen(false);
+      onChanged?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not switch account");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (accounts.length === 0 && !error) return null;
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        className="flex max-w-full items-center gap-1 rounded-lg px-2 py-1 text-left"
+        style={{ background: "var(--nw-surface-alt)", border: "1px solid var(--nw-border)" }}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="truncate text-[12px] font-semibold">
+          {active?.name || "Account"}
+        </span>
+        <span className="shrink-0 text-[10px]" style={{ color: "var(--nw-faint)" }}>
+          {open ? "▴" : "▾"}
+        </span>
+      </button>
+      {open && (
+        <div
+          className={`absolute z-30 mt-1 w-56 space-y-1 rounded-xl p-2 ${align === "right" ? "right-0" : "left-0"}`}
+          style={{
+            background: "var(--nw-surface)",
+            border: "1px solid var(--nw-border)",
+            boxShadow: "0 8px 24px rgba(0,0,0,0.35)"
+          }}
+        >
+          {accounts.map((account) => {
+            const isActive = account.index === activeIndex;
+            return (
+              <button
+                key={account.index}
+                type="button"
+                disabled={busy}
+                className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left"
+                style={{
+                  background: isActive ? "var(--nw-platinum-soft)" : "transparent"
+                }}
+                onClick={() => void switchAccount(account.index)}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-[12px] font-semibold">{account.name}</span>
+                  <span className="text-[10px]" style={{ color: "var(--nw-muted)" }}>
+                    Account {account.index}
+                    {isActive ? " · Active" : ""}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+          {onManage && (
+            <button
+              type="button"
+              className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] font-semibold"
+              style={{ color: "var(--nw-platinum)" }}
+              onClick={() => {
+                setOpen(false);
+                onManage();
+              }}
+            >
+              Manage accounts
+            </button>
+          )}
+          {error && <p className="px-2 text-[11px]" style={{ color: "var(--nw-danger)" }}>{error}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AccountsCard({
   unlocked,
   onChanged

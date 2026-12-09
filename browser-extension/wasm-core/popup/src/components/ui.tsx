@@ -34,7 +34,8 @@ export type IconName =
   | "shield"
   | "vote"
   | "expand"
-  | "globe";
+  | "globe"
+  | "list";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   home: <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H10v6H4a1 1 0 0 1-1-1z" />,
@@ -90,6 +91,12 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M3 12h18" />
       <path d="M12 3a15 15 0 0 1 0 18" />
       <path d="M12 3a15 15 0 0 0 0 18" />
+    </>
+  ),
+  list: (
+    <>
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <path d="M4 6h.01M4 12h.01M4 18h.01" />
     </>
   )
 };

@@ -10,7 +10,11 @@ import { CyberpunkSyncPanel } from "../components/CyberpunkSyncPanel";
 import { SyncPill } from "../components/SyncPill";
 import { useWalletSession } from "../context/WalletSessionContext";
 import { api } from "../services/api";
-import { onDeviceMoveLegacy, onDeviceSaplingStatus } from "../services/onDeviceSapling";
+import {
+  loadOnDeviceBirthday,
+  onDeviceMoveLegacy,
+  onDeviceSaplingStatus,
+} from "../services/onDeviceSapling";
 import { onDeviceShieldedSnapshot } from "../services/onDeviceWallet";
 import {
   requestWalletSync,
@@ -84,6 +88,13 @@ export function DashboardScreen({ navigation }: Props) {
   const [orchardZec, setOrchardZec] = useState(0);
   const [ironwoodZec, setIronwoodZec] = useState(0);
   const [hasBalance, setHasBalance] = useState(false);
+  const [birthday, setBirthday] = useState<number | null>(null);
+  const [liveSync, setLiveSync] = useState<{
+    percent: number;
+    phase: "download" | "scan" | "done";
+    height: number;
+    end: number;
+  } | null>(null);
   const onDevice = backendMode === "on_device";
 
   const loadLegacyStatus = useCallback(async () => {
@@ -170,14 +181,22 @@ export function DashboardScreen({ navigation }: Props) {
         setSyncing(true);
         setSyncPhase(0);
         setSyncElapsed(0);
+        setLiveSync(null);
+        return;
+      }
+      if (event.type === "progress") {
+        setSyncing(true);
+        setLiveSync(event.progress);
         return;
       }
       if (event.type === "error") {
         setSyncing(false);
+        setLiveSync(null);
         setError(event.message);
         return;
       }
       setSyncing(false);
+      setLiveSync(null);
       setHasBalance(true);
       setBalance(event.snapshot.unspentZec);
       const tip = event.snapshot.chainTip;
@@ -216,6 +235,11 @@ export function DashboardScreen({ navigation }: Props) {
       }
       if (!hasBalance) setLoading(true);
       void loadDashboard();
+      if (onDevice) {
+        void loadOnDeviceBirthday()
+          .then(setBirthday)
+          .catch(() => setBirthday(null));
+      }
     }, [loadDashboard, onDevice, hasBalance]),
   );
 
@@ -246,7 +270,9 @@ export function DashboardScreen({ navigation }: Props) {
       : null;
 
   const pillLabel = syncing
-    ? `Syncing ${formatElapsed(syncElapsed)}`
+    ? liveSync
+      ? `${liveSync.percent}% · ${formatElapsed(syncElapsed)}`
+      : `Syncing ${formatElapsed(syncElapsed)}`
     : blocksBehind === null
       ? "Tap to sync"
       : isSynced
@@ -266,13 +292,19 @@ export function DashboardScreen({ navigation }: Props) {
         : "warn";
 
   const syncHeadline = syncing
-    ? `Syncing · ${formatElapsed(syncElapsed)}`
+    ? liveSync
+      ? `${liveSync.percent}% · ${formatElapsed(syncElapsed)}`
+      : `Syncing · ${formatElapsed(syncElapsed)}`
     : isSynced
       ? "Wallet synced"
       : "Tap to sync wallet";
 
   const syncDetail = syncing
-    ? (onDevice ? SYNC_PHASES_LWD : SYNC_PHASES_API)[syncPhase]
+    ? liveSync
+      ? `${liveSync.phase === "scan" ? "Scanning notes" : "Downloading blocks"} ${liveSync.height.toLocaleString()} / ${liveSync.end.toLocaleString()}`
+      : onDevice && birthday != null
+        ? `Scanning notes from block ${birthday.toLocaleString()}`
+        : (onDevice ? SYNC_PHASES_LWD : SYNC_PHASES_API)[syncPhase]
     : scannedHeight != null && chainTip != null
       ? `Height ${scannedHeight.toLocaleString()} / ${chainTip.toLocaleString()}`
       : onDevice
@@ -338,9 +370,9 @@ export function DashboardScreen({ navigation }: Props) {
             <CyberpunkSyncPanel
               headline={syncHeadline}
               detail={syncDetail}
-              percent={syncing ? null : syncPercent}
+              percent={syncing ? liveSync?.percent ?? null : syncPercent}
               tone={syncing ? "syncing" : isSynced ? "ok" : "warn"}
-              indeterminate={syncing}
+              indeterminate={syncing && liveSync == null}
               showSpinner={syncing}
             />
           </Pressable>

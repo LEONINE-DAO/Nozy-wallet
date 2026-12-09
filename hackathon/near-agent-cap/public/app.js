@@ -9,6 +9,16 @@ const passwordInput = document.querySelector("#wallet-password");
 const unlockButton = document.querySelector("#unlock-button");
 const lockButton = document.querySelector("#lock-button");
 const createWalletButton = document.querySelector("#create-wallet");
+const agentCard = document.querySelector("#agent-card");
+const agentStatus = document.querySelector("#agent-status");
+const agentTee = document.querySelector("#agent-tee");
+const shieldCard = document.querySelector("#shield-card");
+
+function setAgent(state, label) {
+  if (!agentCard || !agentStatus) return;
+  agentCard.dataset.state = state;
+  agentStatus.textContent = label;
+}
 
 let pending = null;
 let walletPassword = "";
@@ -135,13 +145,20 @@ form.addEventListener("submit", (event) => {
 });
 
 async function submit(body, confirmed) {
+  setAgent("checking", "Checking");
   const response = await fetch("/api/act", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       ...body,
       confirmed,
-      password: body.kind === "invoice" || /invoice|zcash|\bzec\b/i.test(body.text ?? "") ? walletPassword : undefined,
+      password:
+        walletUnlocked &&
+        (body.kind === "invoice" ||
+          body.kind === "api-request" ||
+          /invoice|zcash|\bzec\b|api request/i.test(body.text ?? ""))
+          ? walletPassword
+          : undefined,
     }),
   });
   show(await response.json(), body);
@@ -149,6 +166,11 @@ async function submit(body, confirmed) {
 
 function show(data, body) {
   result.className = "result";
+  if (data.needsConfirm) setAgent("waiting", "Waiting for confirmation");
+  else if (data.ok === false) setAgent("refused", "Refused");
+  else if (data.ok) setAgent("allowed", "Proposal ready");
+  else setAgent("idle", "Idle");
+  const steps = ledgerHtml(stepsFor(data, body));
   if (data.role === "earn" && data.invoice) {
     const zcash = data.invoice.asset === "ZEC";
     result.classList.add("draft");
@@ -164,14 +186,24 @@ function show(data, body) {
         ["Pay to", data.invoice.payTo || "human Nozy wallet"],
         ["Agent may sign", "No"],
       ].filter((row) => row[1]))}
+      ${steps}
     `;
     reveal();
     return;
   }
   if (data.frost) {
-    result.classList.add(data.ok ? "allowed" : "refused");
+    result.classList.add(data.ok ? "allowed" : data.needsConfirm ? "waiting" : "refused");
     const confirm = data.needsConfirm
-      ? `<div class="confirm"><button type="button" id="confirm">Confirm the shielded spend</button><span class="quiet">A spoken yes is not enough. Two FROST signers still have to authorize it. This desk holds no spend share.</span></div>`
+      ? confirmCard({
+          title: "Confirm the shielded spend?",
+          rows: [
+            ["Amount", data.amount ? `${data.amount} ZEC` : ""],
+            ["Threshold", String(data.frost.threshold ?? 2)],
+            ["This desk holds a spend share", "No"],
+          ],
+          confirmLabel: "Confirm",
+          note: "A spoken yes is not enough. Two FROST signers still have to authorize it. This desk holds no spend share.",
+        })
       : "";
     result.innerHTML = `
       <p class="result-kicker">${data.ok ? "Ready" : "Waiting"}</p>
@@ -183,30 +215,33 @@ function show(data, body) {
         ["Agent holds a spend share", data.frost.agentHoldsShare ? "Yes" : "No"],
         ["Amount", data.amount ? `${data.amount} ZEC` : ""],
       ].filter((row) => row[1]))}
+      ${steps}
       ${confirm}
     `;
-    const confirmButton = document.querySelector("#confirm");
-    if (confirmButton) {
-      confirmButton.addEventListener("click", () => submit(pending, true));
-    }
+    bindConfirm(result, () => submit(pending, true));
     reveal();
     return;
   }
   if (data.invoice) {
     result.classList.add("draft");
+    const apiRequest = data.purpose === "api";
     result.innerHTML = `
-      <p class="result-kicker">Draft</p>
-      <h2>Shielded invoice, waiting on the human</h2>
-      <p class="quiet">${escapeHtml(data.invoice.settlement)}</p>
-      <p class="quiet invoice-watch">Open. Waiting for a shielded payment.</p>
+      <p class="result-kicker">${apiRequest ? "Closed" : "Draft"}</p>
+      <h2>${apiRequest ? "Orchard invoice, result closed" : "Shielded invoice, waiting on the human"}</h2>
+      <p class="quiet">${escapeHtml(data.invoice.settlement || "")}</p>
+      <p class="quiet invoice-watch">${apiRequest ? "API result closed until the Orchard note is confirmed." : "Open. Waiting for a shielded payment."}</p>
+      <p class="quiet api-result" ${apiRequest ? "" : "hidden"}></p>
       ${facts([
         ["Amount", `${data.invoice.amount_zec} ZEC`],
         ["Payer", data.invoice.payer],
+        ["Payer account", apiRequest ? "None" : ""],
+        ["Pool", apiRequest ? "Orchard" : ""],
         ["Agent may sign", "No"],
         ["Payment address", data.invoice.payment_address || "Created when the human pays"],
         ["Invoice", data.invoice.invoice_id || "Draft"],
       ])}
       ${data.invoice.zcash_uri ? `<details><summary>Payment link</summary><pre>${escapeHtml(data.invoice.zcash_uri)}</pre></details>` : ""}
+      ${steps}
     `;
     reveal();
     if (data.invoice.invoice_id) watchInvoice(data.invoice.invoice_id);
@@ -217,6 +252,17 @@ function show(data, body) {
     const deposit = data.quote.depositAddress
       ? `Deposit address ${data.quote.depositAddress}. Nothing has been sent from this computer.`
       : "Dry quote. No deposit address was created, and nothing was sent.";
+    const confirm = data.quote.dry
+      ? confirmCard({
+          title: "Get the deposit address?",
+          rows: [
+            ["Pair", `${data.from || "NEAR"} to ${data.to || "USDC"}`],
+            ["Account", data.account || "nozy-agent.near"],
+          ],
+          confirmLabel: "Get the deposit address",
+          note: "This still does not send funds. nozy-agent.near must exist first.",
+        })
+      : "";
     result.innerHTML = `
       <p class="result-kicker">Quote</p>
       <h2>${escapeHtml(data.from || "NEAR")} to ${escapeHtml(data.to || "USDC")}</h2>
@@ -229,12 +275,10 @@ function show(data, body) {
         ["Account", data.account || "nozy-agent.near"],
         ["Confidentiality", data.confidentiality && data.confidentiality !== "public" ? data.confidentiality : ""],
       ].filter((row) => row[1]))}
-      ${data.quote.dry ? `<div class="confirm"><button type="button" id="confirm">Get the deposit address</button><span class="quiet">This still does not send funds. nozy-agent.near must exist first.</span></div>` : ""}
+      ${steps}
+      ${confirm}
     `;
-    const confirmButton = document.querySelector("#confirm");
-    if (confirmButton) {
-      confirmButton.addEventListener("click", () => submit({ ...body, live: true }, true));
-    }
+    bindConfirm(result, () => submit({ ...body, live: true }, true));
     reveal();
     return;
   }
@@ -253,6 +297,7 @@ function show(data, body) {
         ["Attached", body?.amount ? `${body.amount} NEAR` : "see deposit"],
         ["Mainnet account", data.mainnetAccount === false ? "nozy-agent.near is not created" : ""],
       ].filter((row) => row[1]))}
+      ${steps}
       <details>
         <summary>Transaction details</summary>
         <pre>${escapeHtml(JSON.stringify(data.tx, null, 2))}</pre>
@@ -262,21 +307,142 @@ function show(data, body) {
     return;
   }
 
-  result.classList.add("refused");
+  result.classList.add(data.needsConfirm ? "waiting" : "refused");
+  const spoken = String(body?.text || "");
+  const spokenAmount = body?.amount || spoken.match(/(\d+(?:\.\d+)?)/)?.[1] || "";
+  const amount = spokenAmount ? `${spokenAmount} NEAR` : "";
+  const network = body?.network || (spoken ? (/\btestnet\b/i.test(spoken) ? "testnet" : "mainnet") : "testnet");
+  const contract = network === "mainnet" ? "lst.rhealab.near" : "lst.ref-dev.testnet";
+  const kind = body?.kind || "";
+  const fullExit = kind.endsWith("_all") || /\b(stake|unstake|withdraw)\s+all\b/i.test(spoken);
+  const swap = kind === "swap" || (!kind && /\bswap\b/i.test(spoken));
+  const stake = kind === "stake" || (!kind && /\bstake\b/i.test(spoken) && !fullExit);
   const confirm = data.needsConfirm
-    ? `<div class="confirm"><button type="button" id="confirm">Confirm ${escapeHtml(body?.amount ?? "")} NEAR</button><span class="quiet">A spoken yes is not enough. Press this card.</span></div>`
+    ? confirmCard({
+        title: swap
+          ? `Confirm ${spokenAmount || "this"} ${body?.from || "NEAR"}?`
+          : fullExit
+            ? "Confirm the full exit?"
+            : stake && amount
+              ? `Confirm stake of ${amount}?`
+              : amount
+                ? `Confirm ${amount}?`
+                : "Confirm this action?",
+        rows: swap
+          ? [
+              ["From", body.from || "NEAR"],
+              ["To", body.to || ""],
+              ["Cap", "5 NEAR"],
+            ]
+          : [
+              ["Amount", amount],
+              ["Action", fullExit ? body.kind : ""],
+              ["Contract", contract],
+              ["Cap", fullExit ? "" : "5 NEAR"],
+            ],
+        confirmLabel: "Confirm",
+        note: "A spoken yes is not enough. Press Confirm. Nothing is signed on this page.",
+      })
     : "";
   result.innerHTML = `
-    <p class="result-kicker">Refused</p>
+    <p class="result-kicker">${data.needsConfirm ? "Waiting" : "Refused"}</p>
     <h2>${escapeHtml(data.reason ?? "Refused")}</h2>
     <p class="quiet">No transaction was signed.</p>
+    ${steps}
     ${confirm}
   `;
-  const confirmButton = document.querySelector("#confirm");
-  if (confirmButton) {
-    confirmButton.addEventListener("click", () => submit(pending, true));
-  }
+  bindConfirm(result, () => submit(pending, true));
   reveal();
+}
+
+function stepsFor(data, body) {
+  const steps = [{ name: "Request received", ok: true }];
+  if (data.needsConfirm && data.frost) {
+    steps.push({ name: "Policy evaluated", ok: true, detail: "This desk holds no spend share" });
+    steps.push({ name: "Awaiting confirmation", ok: null, detail: data.reason });
+    return steps;
+  }
+  if (data.needsConfirm) {
+    steps.push({ name: "Policy evaluated", ok: true });
+    steps.push({ name: "Cap check", ok: null, detail: data.reason || "Waiting for confirmation" });
+    steps.push({ name: "Awaiting confirmation", ok: null });
+    return steps;
+  }
+  if (data.ok && data.tx) {
+    const attached = body?.amount ? `${body.amount} NEAR` : "Within the cap";
+    steps.push({ name: "Policy evaluated", ok: true });
+    steps.push({ name: "Cap check", ok: true, detail: attached });
+    steps.push({ name: "Unsigned proposal built", ok: true });
+    steps.push({ name: "Nothing signed", ok: true });
+    return steps;
+  }
+  if (data.ok && data.quote) {
+    steps.push({ name: "Policy evaluated", ok: true });
+    steps.push({
+      name: data.quote.dry ? "Dry quote built" : "Quote returned",
+      ok: true,
+      detail: data.quote.dry ? "No deposit address" : "Nothing sent from this computer",
+    });
+    if (data.quote.dry) {
+      steps.push({ name: "Deposit address", ok: null, detail: "Needs confirmation. Nothing is sent." });
+    }
+    return steps;
+  }
+  if (data.ok && (data.invoice || data.role === "earn")) {
+    steps.push({ name: "Policy evaluated", ok: true });
+    steps.push({ name: "Agent may sign", ok: true, detail: "No" });
+    return steps;
+  }
+  if (data.ok && data.frost) {
+    steps.push({ name: "Policy evaluated", ok: true, detail: "This desk holds no spend share" });
+    steps.push({ name: "Broadcast", ok: true, detail: "Not sent" });
+    return steps;
+  }
+  steps.push({ name: "Policy evaluated", ok: false, detail: data.reason || "Refused" });
+  steps.push({ name: "Nothing signed", ok: true });
+  return steps;
+}
+
+function ledgerHtml(items) {
+  return `<ol class="ledger">${items.map((step, index) => {
+    const state = step.ok === true ? "pass" : step.ok === false ? "fail" : "wait";
+    const mark = step.ok === true ? "✓" : step.ok === false ? "✗" : "·";
+    const detail = step.detail ? `<span class="ledger-detail">${escapeHtml(step.detail)}</span>` : "";
+    return `<li class="${state}"><span class="ledger-n">${index + 1}</span><span><span class="ledger-name">${escapeHtml(step.name)}</span>${detail}</span><span class="ledger-mark">${mark}</span></li>`;
+  }).join("")}</ol>`;
+}
+
+function confirmCard({ title, rows, confirmLabel, note }) {
+  return `
+    <div class="confirm-card">
+      <p class="label">Confirm</p>
+      <h3>${escapeHtml(title)}</h3>
+      ${facts(rows.filter((row) => row[1]))}
+      <div class="confirm-actions">
+        <button type="button" class="confirm-go">${escapeHtml(confirmLabel)}</button>
+        <button type="button" class="confirm-stop ghost">Cancel</button>
+      </div>
+      <p class="quiet">${escapeHtml(note)}</p>
+    </div>
+  `;
+}
+
+function bindConfirm(root, onConfirm) {
+  const confirmButton = root.querySelector(".confirm-go");
+  if (confirmButton) confirmButton.addEventListener("click", onConfirm);
+  const cancelButton = root.querySelector(".confirm-stop");
+  if (cancelButton) {
+    cancelButton.addEventListener("click", () => {
+      pending = null;
+      setAgent("idle", "Idle");
+      result.className = "result empty";
+      result.innerHTML = `
+        <p class="result-kicker">Waiting</p>
+        <h2>Ask the agent to stake, pay, or draft an invoice.</h2>
+        <p class="quiet">The agent proposes. This window does not sign or broadcast.</p>
+      `;
+    });
+  }
 }
 
 let watchTimer = null;
@@ -294,11 +460,16 @@ function watchInvoice(id) {
       return;
     }
     const invoice = data.invoice;
+    const apiResult = result.querySelector(".api-result");
     if (invoice.release) {
-      headline.textContent = "Paid. One release.";
+      headline.textContent = data.result ? "API result released." : "Paid. One release.";
       watch.textContent = invoice.confirmed_txid
         ? `Confirmed ${invoice.confirmed_txid}`
         : "The companion confirmed this invoice.";
+      if (apiResult && data.result) {
+        apiResult.hidden = false;
+        apiResult.textContent = `Request ${data.result.requestId} is released.`;
+      }
       clearInterval(watchTimer);
       watchTimer = null;
       return;
@@ -369,24 +540,35 @@ function factRows(pairs) {
     .join("");
 }
 
+const teePanel = document.querySelector("#tee-panel");
 const teeStatus = document.querySelector("#tee-status");
 const teeChecks = document.querySelector("#tee-checks");
 
-async function refreshTee() {
-  const response = await fetch("/api/tee");
-  const data = await response.json();
-  if (!data.ok) {
-    teeStatus.textContent = data.reason || "NEAR AI Cloud did not answer.";
-    teeChecks.innerHTML = "";
-    return;
+function paintTee(data) {
+  const connected = Boolean(data.ok);
+  const verified = Boolean(data.verified);
+  const state = !connected ? "offline" : verified ? "verified" : "unverified";
+  const label = !connected ? "Not connected" : verified ? "Verified" : "Unverified";
+  if (teePanel) teePanel.dataset.tee = state;
+  if (agentTee) {
+    agentTee.dataset.tee = state;
+    agentTee.textContent = `TEE: ${label}`;
   }
-  teeStatus.textContent = data.verified
-    ? "Intel DCAP verified this gateway quote for this request."
-    : "This gateway quote is not verified.";
-  teeChecks.innerHTML = factRows((data.checks ?? []).map((check) => [
-    check.name,
-    check.ok ? (check.detail || "Passed") : (check.detail || "Not passed"),
-  ]));
+  if (teeStatus) teeStatus.textContent = !connected ? (data.reason || "Not connected") : label.toUpperCase();
+  if (!teeChecks) return;
+  teeChecks.innerHTML = (data.checks ?? []).map((check) => {
+    const detail = check.detail ? `<span>${escapeHtml(check.detail)}</span>` : "";
+    return `<li class="${check.ok ? "pass" : "fail"}"><span class="mark">${check.ok ? "✓" : "✗"}</span><span><strong>${escapeHtml(check.name)}</strong>${detail}</span></li>`;
+  }).join("");
+}
+
+async function refreshTee() {
+  try {
+    const response = await fetch("/api/tee");
+    paintTee(await response.json());
+  } catch {
+    paintTee({ ok: false, reason: "NEAR AI is not connected on this machine.", checks: [] });
+  }
 }
 
 async function refreshSetup() {
@@ -445,12 +627,24 @@ async function refreshShield() {
 shieldButton.addEventListener("click", () => {
   if (awaitingConfirm) return;
   awaitingConfirm = true;
+  setAgent("waiting", "Waiting for confirmation");
   const amount = lastSetup?.zcash?.balanceZec ?? "";
   const fee = lastSetup?.zcash?.feeZec ?? "0.00150000";
-  shieldLive.innerHTML = `Shield ${escapeHtml(amount)} ZEC into the Nozy wallet. Fee ${escapeHtml(fee)} ZEC. <button type="button" id="shield-confirm">Confirm shield</button>`;
-  document.querySelector("#shield-confirm").addEventListener("click", async () => {
+  shieldLive.textContent = `Shield ${amount || "the transparent"} ZEC into the Nozy wallet.`;
+  shieldCard.innerHTML = confirmCard({
+    title: amount ? `Shield ${amount} ZEC?` : "Shield the transparent coin?",
+    rows: [
+      ["Amount", amount ? `${amount} ZEC` : ""],
+      ["Fee", `${fee} ZEC`],
+    ],
+    confirmLabel: "Confirm shield",
+    note: "The coin stays on the transparent address until this card is pressed.",
+  });
+  document.querySelector("#shield-card .confirm-go").addEventListener("click", async () => {
     awaitingConfirm = false;
+    shieldCard.innerHTML = "";
     shieldButton.disabled = true;
+    setAgent("checking", "Checking");
     shieldLive.textContent = "Reading the transparent coin.";
     const response = await fetch("/api/shield", {
       method: "POST",
@@ -459,7 +653,14 @@ shieldButton.addEventListener("click", () => {
     });
     const data = await response.json();
     shieldLive.textContent = data.shield?.line || "Shield started.";
+    setAgent("allowed", "Shield started");
     if (!shieldPoll) shieldPoll = setInterval(refreshShield, 2000);
+  });
+  document.querySelector("#shield-card .confirm-stop").addEventListener("click", () => {
+    awaitingConfirm = false;
+    shieldCard.innerHTML = "";
+    setAgent("idle", "Idle");
+    shieldLive.textContent = "The shield waits for a confirm card.";
   });
 });
 
@@ -479,7 +680,8 @@ function showView(name) {
     panel.classList.toggle("is-on", on);
   });
   document.querySelectorAll(".rail button").forEach((button) => {
-    button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
+    if (button.dataset.view === view) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
   });
   const slot = document.querySelector(view === "wallets" ? "#slot-wallets" : "#slot-desk");
   if (walletPlanes && slot && (view === "desk" || view === "wallets")) {

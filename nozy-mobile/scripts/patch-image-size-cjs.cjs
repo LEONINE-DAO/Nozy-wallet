@@ -1,8 +1,9 @@
 /**
- * Metro 0.81 calls `require("image-size")(buffer)`.
+ * Metro 0.81 calls `require("image-size")(pathOrBuffer)`.
  * image-size 2.0.3 (the release that fixes GHSA-w3rx-r6r6-pgpr and
- * GHSA-5p2g-fcmc-qvqq) only exposes a named CJS export, so that call throws.
- * Keep the patched package and restore the callable export Metro expects.
+ * GHSA-5p2g-fcmc-qvqq) only exposes a named CJS export and only accepts
+ * bytes. A file path makes TextDecoder throw while measuring assets.
+ * Restore the callable export and read the file when Metro passes a path.
  */
 const fs = require("fs");
 const path = require("path");
@@ -21,10 +22,15 @@ if (source.includes(marker)) {
 fs.appendFileSync(
   file,
   `\n${marker}\n` +
+    'const nozyFs = require("fs");\n' +
     "const nozyImageSize = exports.imageSize;\n" +
-    "module.exports = nozyImageSize;\n" +
-    "module.exports.imageSize = nozyImageSize;\n" +
-    "module.exports.default = nozyImageSize;\n" +
+    "function nozyImageSizeCompat(input) {\n" +
+    '  if (typeof input === "string") input = nozyFs.readFileSync(input);\n' +
+    "  return nozyImageSize(input);\n" +
+    "}\n" +
+    "module.exports = nozyImageSizeCompat;\n" +
+    "module.exports.imageSize = nozyImageSizeCompat;\n" +
+    "module.exports.default = nozyImageSizeCompat;\n" +
     "module.exports.types = exports.types;\n" +
     "module.exports.disableTypes = exports.disableTypes;\n"
 );

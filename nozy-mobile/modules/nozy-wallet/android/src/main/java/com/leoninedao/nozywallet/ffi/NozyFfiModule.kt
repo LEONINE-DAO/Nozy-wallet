@@ -62,6 +62,11 @@ class NozyFfiModule : Module() {
       }
     }
 
+    Function("readSyncProgress") { walletDataDir: String ->
+      val file = File(walletDataDir, "sync_progress.json")
+      if (!file.exists()) "" else file.readText()
+    }
+
     AsyncFunction("lwdSyncCompactToTip").SuspendBody { lightwalletdUrl: String, compactDbPath: String, startFloor: Double? ->
       withContext(Dispatchers.IO) {
         wrap {
@@ -180,9 +185,20 @@ class NozyFfiModule : Module() {
       }
     }
 
-    AsyncFunction("orchardSendPayment").SuspendBody { mnemonic: String, walletDataDir: String, lightwalletdUrl: String, recipient: String, amountZec: Double, memo: String ->
+    AsyncFunction("orchardSendPayment").SuspendBody { mnemonic: String, walletDataDir: String, lightwalletdUrl: String, recipient: String, amountZec: Double, memo: String, priority: Boolean?, marginalFee: Double? ->
       withContext(Dispatchers.IO) {
         wrap {
+          val pay = priority ?: true
+          val marginal = marginalFee?.toLong() ?: 0L
+          val choice = if (marginal > 0) {
+            """{"priority":$pay,"marginal_fee":$marginal}"""
+          } else {
+            """{"priority":$pay}"""
+          }
+          try {
+            java.io.File(walletDataDir, "fee_inclusion.json").writeText(choice)
+          } catch (_: Exception) {
+          }
           uniffi.nozy_ffi.orchardSendPayment(mnemonic, walletDataDir, lightwalletdUrl, recipient, amountZec, memo)
         }
       }

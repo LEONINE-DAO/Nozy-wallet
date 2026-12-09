@@ -666,8 +666,13 @@ pub fn lwd_sync_compact_to_tip(
         }
         let mut client = zeaking::lwd::connect_lightwalletd(&lightwalletd_url)
             .await
-            .map_err(map_err)?;
-        let store = zeaking::lwd::LwdCompactStore::open(path).map_err(map_err)?;
+            .map_err(|e| {
+                map_err(format!(
+                    "could not reach lightwalletd at {lightwalletd_url}: {e}"
+                ))
+            })?;
+        let store = zeaking::lwd::LwdCompactStore::open(path)
+            .map_err(|e| map_err(format!("open compact cache {compact_db_path}: {e}")))?;
         let stats = zeaking::lwd::sync_compact_to_tip_with_options(
             &mut client,
             &store,
@@ -677,7 +682,7 @@ pub fn lwd_sync_compact_to_tip(
             },
         )
         .await
-        .map_err(map_err)?;
+        .map_err(|e| map_err(format!("compact sync from {lightwalletd_url}: {e}")))?;
         Ok(stats.chain_tip)
     })
 }

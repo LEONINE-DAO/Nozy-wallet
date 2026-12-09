@@ -14,6 +14,7 @@ export function Textarea({ label, error, style, ...props }: Props) {
         multiline
         textAlignVertical="top"
         placeholderTextColor={colors.textFaint}
+        contextMenuHidden={false}
         style={[styles.input, error ? styles.inputError : null, style]}
         {...props}
       />

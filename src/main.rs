@@ -39,6 +39,27 @@ fn network_type_from_config(network: &str) -> NetworkType {
     }
 }
 
+async fn print_transparent_balance(wallet: &HDWallet, client: &ZebraClient, network: &str) {
+    let network_type = network_type_from_config(network);
+    let address = match wallet.transparent_p2pkh_address(network_type) {
+        Ok(address) => address,
+        Err(e) => {
+            println!("   Transparent balance unavailable: {e}");
+            return;
+        }
+    };
+    match client.get_transparent_balance_zatoshis(&address).await {
+        Ok(zatoshis) => {
+            println!(
+                "   Transparent balance: {:.8} ZEC",
+                zatoshis as f64 / 100_000_000.0
+            );
+            println!("   Transparent address: {address}");
+        }
+        Err(e) => println!("   Transparent balance unavailable: {e}"),
+    }
+}
+
 fn configure_ironwood_testnet(_config: &mut nozy::WalletConfig, rpc_url: &str) -> NozyResult<()> {
     let profile_id = nozy::active_profile_id().ok_or_else(|| {
         NozyError::InvalidOperation(
@@ -167,6 +188,11 @@ pub enum Commands {
         )]
         zebra_url: Option<String>,
     },
+
+    #[command(
+        about = "Shield this testnet wallet's transparent balance into its own unified address"
+    )]
+    ShieldTransparent,
 
     #[command(about = "Send ZEC to a shielded Orchard address")]
     Send {
@@ -484,7 +510,7 @@ pub enum CrosslinkCommand {
         #[arg(long)]
         json: bool,
     },
-    #[command(about = "Lookup one bond via getbondinfo (byte-reverses positions pk)")]
+    #[command(about = "Lookup one bond via getbondinfo (pass the positions pk as returned)")]
     Bond {
         #[arg(long, help = "Bond pk from `positions` (not reversed)")]
         key: String,
@@ -696,6 +722,8 @@ pub enum TestnetWalletCommand {
         name: String,
         #[arg(long, default_value = "http://127.0.0.1:18232")]
         rpc_url: String,
+        #[arg(long, help = "Save this testnet wallet without a password prompt")]
+        no_password: bool,
     },
     #[command(about = "Restore a dedicated Ironwood testnet wallet profile from mnemonic")]
     Restore {
@@ -1229,6 +1257,37 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
             }
         }
 
+        Commands::ShieldTransparent => {
+            if config.network != "testnet" {
+                return Err(NozyError::InvalidOperation(
+                    "shield-transparent spends the transparent balance on the active testnet wallet. Switch to the NU8 Testnet profile first.".into(),
+                ));
+            }
+            let (wallet, _storage) = load_wallet().await?;
+            let zebra = ZebraClient::from_config(&config);
+            match nozy::shield_testnet_transparent_balance(&wallet, &zebra).await {
+                Ok(shielded) => {
+                    println!(
+                        "✅ Shielded {:.8} ZEC",
+                        shielded.shielded_value_zatoshis as f64 / 100_000_000.0
+                    );
+                    println!("   From: {}", shielded.transparent_address);
+                    println!("   To:   {}", shielded.recipient);
+                    println!("   Txid: {}", shielded.txid);
+                    println!(
+                        "   Fee:  {:.8} ZEC",
+                        shielded.fee_zatoshis as f64 / 100_000_000.0
+                    );
+                    println!("   Expiry height: {}", shielded.expiry_height);
+                    println!("   After it is mined, run: nozy sync --to-tip");
+                }
+                Err(e) => {
+                    println!("❌ {e}");
+                    return Err(e);
+                }
+            }
+        }
+
         Commands::Sync {
             start_height,
             end_height,
@@ -1279,18 +1338,24 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
                     if result.already_synced {
                         println!("✅ Already synced to chain tip (witnesses fresh)");
                     } else if result.balance_zatoshis > 0 {
-                        println!("✅ Sync complete! Balance: {:.8} ZEC", balance_zec);
+                        println!("✅ Sync complete! Shielded balance: {:.8} ZEC", balance_zec);
                         println!(
                             "   Found {} new notes, {} total notes",
                             result.new_notes_in_scan, result.total_notes
                         );
                     } else {
-                        println!("✅ Sync complete! Balance: 0.00000000 ZEC");
+                        println!("✅ Sync complete! Shielded balance: 0.00000000 ZEC");
                         if result.new_notes_in_scan > 0 {
                             println!("   Found {} new notes", result.new_notes_in_scan);
                         }
                     }
                     println!("   Last scanned height: {}", result.last_scan_height);
+                    print_transparent_balance(
+                        &wallet,
+                        &ZebraClient::from_config(&config),
+                        &config.network,
+                    )
+                    .await;
                     if let Ok(notes) = nozy::load_wallet_notes() {
                         let report = nozy::note_cache_integrity(&notes);
                         if report.duplicate_nullifier_groups > 0 {
@@ -1933,7 +1998,11 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
         },
 
         Commands::TestnetWallet { command } => match command {
-            TestnetWalletCommand::New { name, rpc_url } => {
+            TestnetWalletCommand::New {
+                name,
+                rpc_url,
+                no_password,
+            } => {
                 let profile = nozy::create_new_profile(Some(&name))?;
                 configure_ironwood_testnet(&mut config, &rpc_url)?;
 
@@ -1942,7 +2011,13 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
                 println!("   RPC:     {}", rpc_url);
 
                 let mut wallet = HDWallet::new()?;
-                save_wallet_to_active_profile(&mut wallet).await?;
+                if no_password {
+                    let storage = WalletStorage::with_xdg_dir();
+                    storage.save_wallet(&wallet, "").await?;
+                    println!("⚠️  Wallet stored without a password.");
+                } else {
+                    save_wallet_to_active_profile(&mut wallet).await?;
+                }
 
                 println!("🎉 Testnet wallet created successfully!");
                 println!();
@@ -2657,20 +2732,22 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
             println!("{}", "=".repeat(60));
 
             println!("\n🔐 Wallet:");
-            match load_wallet().await {
+            let unlocked_wallet = match load_wallet().await {
                 Ok((wallet, _storage)) => {
                     println!(
                         "   Mnemonic: {} (masked for security)",
                         display_mnemonic_safe(&wallet.get_mnemonic())
                     );
+                    Some(wallet)
                 }
                 Err(e) => {
                     println!("   (unlock skipped: {})", e);
                     println!(
                         "   💡 Run `nozy status` in your terminal to enter your wallet password"
                     );
+                    None
                 }
-            }
+            };
 
             println!("\n🔗 Connection:");
             match config.backend {
@@ -2733,6 +2810,9 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
                 Err(e) => {
                     println!("   ❌ Failed to read balance: {}", e);
                 }
+            }
+            if let Some(wallet) = unlocked_wallet.as_ref() {
+                print_transparent_balance(&wallet, &zebra_client, &config.network).await;
             }
             let notes_path = get_wallet_data_dir().join("notes.json");
             if !notes_path.exists() {
@@ -2802,9 +2882,10 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
 
         Commands::Lwd { command } => {
             use nozy::paths::get_wallet_data_dir;
-            use nozy::sync_status::resolve_lightwalletd_url;
+            use nozy::sync_status::resolve_lightwalletd_url_for_network;
 
-            let lwd_url = resolve_lightwalletd_url();
+            let config = load_config();
+            let lwd_url = resolve_lightwalletd_url_for_network(&config.network);
             let db_path = get_wallet_data_dir().join("lwd_compact.sqlite");
             std::fs::create_dir_all(get_wallet_data_dir()).map_err(|e| {
                 NozyError::Storage(format!("Failed to create wallet data dir: {}", e))

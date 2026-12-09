@@ -51,6 +51,10 @@ message LightdInfo {
     string zcashdBuild = 13;
     string zcashdSubversion = 14;
     string donationAddress = 15;
+    // Name of the next pending upgrade, empty when none is scheduled.
+    string upgradeName = 16;
+    // Activation height of that upgrade, zero when none is scheduled.
+    uint64 upgradeHeight = 17;
 }
 
 message TransparentAddressBlockFilter {
@@ -88,6 +92,7 @@ message TreeState {
     uint32 time = 4;
     string saplingTree = 5;
     string orchardTree = 6;
+    string ironwoodTree = 7;
 }
 
 enum ShieldedProtocol {

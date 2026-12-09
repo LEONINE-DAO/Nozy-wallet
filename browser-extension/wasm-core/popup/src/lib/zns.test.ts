@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyRecipientInput,
+  formatCheckingZnsLabel,
+  formatUnresolvedZnsLabel,
+  formatValidAddressLabel,
+  formatValidZnsLabel,
   isLikelyZnsName,
   normalizeZnsNameInput
 } from "./zns";
@@ -20,14 +24,15 @@ describe("isLikelyZnsName", () => {
     expect(isLikelyZnsName("nozywallet.zcash")).toBe(true);
   });
 
-  it("rejects incomplete unified addresses", () => {
+  it("rejects incomplete unified and transparent addresses", () => {
     expect(isLikelyZnsName("u1abc")).toBe(false);
+    expect(isLikelyZnsName("t1abc")).toBe(false);
+    expect(isLikelyZnsName("zs1abc")).toBe(false);
   });
 });
 
 describe("classifyRecipientInput", () => {
-  const UA =
-    "u1" + "a".repeat(76);
+  const UA = "u1" + "a".repeat(76);
 
   it("marks empty input", () => {
     expect(classifyRecipientInput("").kind).toBe("empty");
@@ -65,5 +70,18 @@ describe("classifyRecipientInput", () => {
     const testUa = "utest1" + "b".repeat(72);
     const r = classifyRecipientInput(testUa, "mainnet");
     expect(r.kind).toBe("invalid");
+  });
+});
+
+describe("status labels", () => {
+  it("uses shared Valid / Valid ZNS / Invalid copy", () => {
+    expect(formatValidAddressLabel()).toBe("Valid address");
+    expect(formatCheckingZnsLabel()).toBe("Checking Zcash name…");
+    expect(formatValidZnsLabel("nozywallet", "u1abcdefghijklmnop")).toBe(
+      "Valid ZNS · nozywallet → u1abcdefghijklmn…"
+    );
+    expect(formatUnresolvedZnsLabel("missing")).toBe(
+      "Invalid · No Zcash name registered for “missing”."
+    );
   });
 });

@@ -425,8 +425,20 @@ export const extensionApi = {
     sendMessage<WalletScanProgressResult>({ method: "wallet_scan_progress" }),
   walletStopScan: () =>
     sendMessage<{ status: string }>({ method: "wallet_stop_scan" }),
-  rpcSendRawTx: (rawTxHex: string) =>
-    sendMessage<string>({ method: "rpc_send_raw_tx", params: { rawTxHex } }),
+  rpcSendRawTx: (
+    rawTxHex: string,
+    meta?: { recipientAddress?: string; amount?: number; fee?: number; memo?: string }
+  ) =>
+    sendMessage<string>({
+      method: "rpc_send_raw_tx",
+      params: { rawTxHex, record: true, ...meta }
+    }),
+  rpcTxStatus: (txid: string) =>
+    sendMessage<{
+      confirmed: boolean;
+      blockHeight: number | null;
+      pendingReason: string | null;
+    }>({ method: "rpc_tx_status", params: { txid } }),
   walletEstimateSendFee: (params?: { memo?: string; priority?: boolean }) =>
     sendMessage<{
       fee: number;
@@ -453,6 +465,9 @@ export const extensionApi = {
       inputs_used?: number;
       input_mode?: "single" | "multi";
       fee?: number;
+      rebuilding?: boolean;
+      nextHeight?: number;
+      chainTip?: number;
     }>({
       method: "wallet_prove_transaction",
       params: tx

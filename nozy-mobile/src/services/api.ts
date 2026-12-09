@@ -189,8 +189,16 @@ export const api = {
       }),
     }),
 
-  estimateFee: () =>
-    request<FeeEstimateResponse>("/api/transaction/fee-estimate"),
+  estimateFee: (opts?: { priority?: boolean; memo?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.priority === false) params.set("priority", "false");
+    if (opts?.priority === true) params.set("priority", "true");
+    if (opts?.memo) params.set("memo", opts.memo);
+    const query = params.toString();
+    return request<FeeEstimateResponse>(
+      `/api/transaction/fee-estimate${query ? `?${query}` : ""}`,
+    );
+  },
 
   checkTransactionConfirmations: () =>
     request<CheckConfirmationsResponse>("/api/transaction/check-confirmations", {

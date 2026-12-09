@@ -10,6 +10,7 @@ use crate::fee_policy::{
     PRIORITY_MULTIPLIER,
 };
 use crate::ironwood::{IronwoodAwareMainNetwork, NU6_3_MAINNET_ACTIVATION_HEIGHT};
+use crate::nu8::Nu8AwareTestNetwork;
 use crate::sapling_scan::{
     reconstruct_sapling_note, sapling_note_has_rseed, SerializableSaplingNote,
 };
@@ -453,6 +454,7 @@ pub async fn build_sapling_shield_to_self(
     network_type: NetworkType,
     expiry_delta_blocks: u32,
 ) -> NozyResult<SaplingShieldBuilt> {
+    crate::nu8::prepare_nu8_for(network_type).await;
     let zebra_tip0 = zebra.get_best_block_height().await?;
     let fee = sapling_shield_fee_zatoshis(FeeBlock::next_block(
         matches!(network_type, NetworkType::Main),
@@ -592,7 +594,7 @@ pub async fn build_sapling_shield_to_self(
                     })?
             }
             NetworkType::Test | NetworkType::Regtest => {
-                let mut builder = Builder::new(TestNetwork, target_height, build_config);
+                let mut builder = Builder::new(Nu8AwareTestNetwork, target_height, build_config);
                 builder = builder.with_expiry_height(BlockHeight::from_u32(expiry_height_u32));
                 builder
                     .add_sapling_spend::<core::convert::Infallible>(

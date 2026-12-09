@@ -16,9 +16,12 @@ import { NetworkPrivacyPanel, SendEgressBadge } from "./components/NetworkPrivac
 import { BrowserView, NymVpnPromoCard } from "./components/BrowserView";
 import { NodeConnectCard } from "./components/NodeConnectCard";
 import { SeedBackupPanel } from "./components/SeedBackupPanel";
-import { AccountsCard } from "./components/AccountsCard";
+import { AccountSwitcher, AccountsCard } from "./components/AccountsCard";
+import { ActivityView } from "./components/ActivityView";
+import { ZebradRun, type SendRunPhase } from "./components/ZebradRun";
 import { SeedRevealCard } from "./components/SeedRevealCard";
 import { VoteView } from "./components/VoteView";
+import { RheaView } from "./components/RheaView";
 import {
   Button,
   Callout,
@@ -50,6 +53,10 @@ import {
 import { useUiStore } from "./store/uiStore";
 import {
   classifyRecipientInput,
+  formatCheckingZnsLabel,
+  formatUnresolvedZnsLabel,
+  formatValidAddressLabel,
+  formatValidZnsLabel,
   isLikelyZnsName,
   isUnifiedZcashAddress,
   normalizeUnifiedAddress,
@@ -59,7 +66,7 @@ import {
 import { amountZecToZats, tryParsePaymentInput } from "./lib/zip321";
 import zecMark from "./assets/zec.svg";
 import { fiatForZec, formatFiat, useZecFiatPrice } from "./lib/zecPrice";
-import { DEFAULT_RPC } from "./lib/nodeConnect";
+import { DEFAULT_RPC, isPublicLwdUrl } from "./lib/nodeConnect";
 import { isFullPage, openWalletPage, viewFromUrl } from "./lib/walletPage";
 import {
   DEFAULT_LOCAL_LWD_URL as DEFAULT_LWD_URL,
@@ -358,7 +365,8 @@ function DashboardView({
   onRetry,
   onSpeedUp,
   scan,
-  pageMode = false
+  pageMode = false,
+  onAccountsChanged
 }: {
   status: WalletStatus | null;
   txs: TxStateEntry[];
@@ -366,6 +374,7 @@ function DashboardView({
   onSpeedUp: (id: string) => Promise<void>;
   scan: WalletScanProgressResult | null;
   pageMode?: boolean;
+  onAccountsChanged?: () => void;
 }) {
   const setView = useUiStore((s) => s.setView);
   const { currency: fiatCode, rate: zecFiat } = useZecFiatPrice();
@@ -400,9 +409,9 @@ function DashboardView({
   const totalZec = scan ? poolBalances.total / 1e8 : null;
   const balanceFiat = totalZec != null ? fiatForZec(totalZec, zecFiat, fiatCode) : null;
   const unitPrice = zecFiat != null ? `1 ZEC ≈ ${formatFiat(zecFiat, fiatCode)}` : null;
-  const incoming = txs.filter((t) => t.direction === "received").slice(0, 4);
+  const incoming = txs.filter((t) => t.direction === "received").slice(0, 3);
   const outgoing = txs.filter((t) => t.direction !== "received").slice(-3).reverse();
-  const recentTxs = [...incoming, ...outgoing];
+  const recentTxs = [...outgoing, ...incoming].slice(0, 4);
   const address = status?.address || "";
 
   const assets = [
@@ -440,9 +449,16 @@ function DashboardView({
           <img className="nw-zec-ticker__icon" src={zecMark} alt="" />
           <div className="min-w-0">
             <Eyebrow>Available</Eyebrow>
-            <p className="nw-mono truncate text-[11px]" style={{ color: "var(--nw-muted)" }}>
-              {shortAddress(address)}
-            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              <AccountSwitcher
+                unlocked={Boolean(status?.unlocked)}
+                onChanged={onAccountsChanged}
+                onManage={() => setView("settings")}
+              />
+              <p className="nw-mono truncate text-[11px]" style={{ color: "var(--nw-muted)" }}>
+                {shortAddress(address)}
+              </p>
+            </div>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -554,6 +570,7 @@ function DashboardView({
                 style={{ color: "var(--nw-faint)" }}
               >
                 {shortAddress(tx.recipientAddress || tx.txid || "n/a")}
+                {typeof tx.fee === "number" ? ` · fee ${(tx.fee / 1e8).toFixed(8)} ZEC` : ""}
               </p>
               {tx.memo ? (
                 <p className="mt-1 truncate text-[11px]" style={{ color: "var(--nw-text)" }}>
@@ -573,6 +590,9 @@ function DashboardView({
             </div>
           ))}
         </div>
+        <Button className="mt-3" variant="secondary" fullWidth onClick={() => setView("activity")}>
+          View full history
+        </Button>
       </Card>
     </Screen>
   );
@@ -617,6 +637,13 @@ function SendView() {
     selectedNotes: Array<{ value: number; cmx: string; block_height: number }>;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [quotedFeeZats, setQuotedFeeZats] = useState<number | null>(null);
+  const [feeQuoteReady, setFeeQuoteReady] = useState(false);
+  const [runPhase, setRunPhase] = useState<SendRunPhase | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
+  const [pendingTxid, setPendingTxid] = useState<string | null>(null);
+  const [pendingWhy, setPendingWhy] = useState<string | null>(null);
+  const [minedHeight, setMinedHeight] = useState<number | null>(null);
 
   const recipientClass = classifyRecipientInput(recipient, "mainnet");
   const liveLookup =
@@ -739,6 +766,31 @@ function SendView() {
     };
   }, [recipient]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setFeeQuoteReady(false);
+    const timer = window.setTimeout(() => {
+      void extensionApi
+        .walletEstimateSendFee({ memo, priority: false })
+        .then((quote) => {
+          if (cancelled) return;
+          const fee = Number(quote.fee);
+          setQuotedFeeZats(Number.isFinite(fee) && fee > 0 ? Math.floor(fee) : null);
+          setFeeQuoteReady(true);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setQuotedFeeZats(null);
+            setFeeQuoteReady(true);
+          }
+        });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [memo]);
+
   async function resolveRecipientToAddress(): Promise<string | undefined> {
     const trimmed = recipient.trim();
     if (!trimmed) return undefined;
@@ -777,22 +829,84 @@ function SendView() {
     throw new Error(result.message);
   }
 
+  useEffect(() => {
+    if (runPhase !== "pending" || !pendingTxid) return;
+    let stop = false;
+    const look = async () => {
+      try {
+        const snap = await extensionApi.rpcTxStatus(pendingTxid);
+        if (stop) return;
+        if (snap.confirmed) {
+          setMinedHeight(snap.blockHeight);
+          setPendingWhy(null);
+          setRunPhase("confirmed");
+          setStatus(
+            snap.blockHeight
+              ? `Mined in block ${snap.blockHeight.toLocaleString()}.`
+              : "Mined."
+          );
+          return;
+        }
+        if (snap.pendingReason) setPendingWhy(snap.pendingReason);
+      } catch (e) {
+        if (!stop) setPendingWhy((e as Error).message);
+      }
+    };
+    void look();
+    const timer = window.setInterval(() => void look(), 4000);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
+  }, [runPhase, pendingTxid]);
+
   async function runPreflight() {
     setBusy(true);
     setPreflight(null);
     setRawTxHex(null);
+    setPendingTxid(null);
+    setMinedHeight(null);
+    setPendingWhy(null);
+    setRunError(null);
+    let building = false;
     try {
       const zats = amountZecToZats(amount.trim());
       const requestedAmount = zats ? Number(zats) : 0;
       if (requestedAmount <= 0) throw new Error("Enter an amount in ZEC");
+      building = true;
+      setRunPhase("building");
       const to = await resolveRecipientToAddress();
       // Standard fee only until NU7 priority / faster-inclusion ships in the store build.
-      const result = await extensionApi.walletProveTransaction({
-        to,
-        amount: requestedAmount,
-        memo: memo || undefined,
-        priority: false
-      });
+      let result: Awaited<ReturnType<typeof extensionApi.walletProveTransaction>> | undefined;
+      let lastRebuildHeight = -1;
+      let stuckRebuilds = 0;
+      for (let attempt = 0; attempt < 800; attempt += 1) {
+        try {
+          result = await extensionApi.walletProveTransaction({
+            to,
+            amount: requestedAmount,
+            memo: memo || undefined,
+            priority: false
+          });
+        } catch (err) {
+          const msg = String((err as Error)?.message || err);
+          const dropped = /message channel closed/i.test(msg);
+          if (!dropped || attempt >= 799) throw err;
+          continue;
+        }
+        if (!result?.rebuilding) break;
+        const nextHeight = Number(result.nextHeight ?? -1);
+        if (nextHeight <= lastRebuildHeight) stuckRebuilds += 1;
+        else {
+          stuckRebuilds = 0;
+          lastRebuildHeight = nextHeight;
+        }
+        if (stuckRebuilds >= 2) {
+          throw new Error("Witness rebuild stalled before it reached the chain tip.");
+        }
+        result = undefined;
+      }
+      if (!result || result.rebuilding) throw new Error("Send was interrupted before the proof finished.");
       setRawTxHex(result.rawTxHex || null);
       setPreflight({
         txid: result.txid,
@@ -802,8 +916,11 @@ function SendView() {
         selectedNotesTotalValue: Number(result.selected_notes_total_value ?? 0),
         selectedNotes: result.selected_notes ?? []
       });
-      setStatus("Transaction built — review and confirm below.");
+      setRunPhase(null);
+      setStatus("Transaction built — review the fee, then confirm.");
     } catch (e) {
+      if (!building) setRunPhase(null);
+      else setRunError((e as Error).message);
       setStatus((e as Error).message);
     } finally {
       setBusy(false);
@@ -811,14 +928,25 @@ function SendView() {
   }
 
   async function broadcast() {
-    if (!rawTxHex) return;
+    if (!rawTxHex || !preflight) return;
     setBusy(true);
+    setRunError(null);
+    setRunPhase("broadcasting");
+    setPendingWhy(null);
     try {
-      const txid = await extensionApi.rpcSendRawTx(rawTxHex);
-      setStatus(`Broadcast OK — txid: ${txid}`);
+      const txid = await extensionApi.rpcSendRawTx(rawTxHex, {
+        recipientAddress: recipient.trim(),
+        amount: preflight.requestedAmount,
+        fee: preflight.fee,
+        memo
+      });
+      setPendingTxid(txid);
+      setRunPhase("pending");
+      setStatus("Pending — Zebrad has the transaction and is waiting for the next block.");
       setPreflight(null);
       setRawTxHex(null);
     } catch (e) {
+      setRunError(`Broadcast failed: ${(e as Error).message}`);
       setStatus(`Broadcast failed: ${(e as Error).message}`);
     } finally {
       setBusy(false);
@@ -831,11 +959,57 @@ function SendView() {
   })();
   const amountFiat = amountZec != null ? fiatForZec(amountZec, zecFiat, fiatCode) : null;
 
-  const statusTone: "success" | "accent" | "danger" = status.startsWith("Broadcast OK")
-    ? "success"
-    : status.startsWith("Transaction built")
-      ? "accent"
-      : "danger";
+  const statusTone: "success" | "accent" | "danger" =
+    status.startsWith("Mined") || status.startsWith("Broadcast OK")
+      ? "success"
+      : status.startsWith("Pending") || status.startsWith("Transaction built")
+        ? "accent"
+        : "danger";
+
+  if (runPhase) {
+    return (
+      <Screen>
+        <PageHeader
+          title="Send"
+          description="Shielded payment status."
+          trailing={<Pill tone="neutral">v{chrome.runtime.getManifest().version}</Pill>}
+        />
+        <ZebradRun
+          phase={runPhase}
+          detail={
+            runError
+              ? runError
+              : runPhase === "confirmed" && minedHeight
+                ? `Mined in block ${minedHeight.toLocaleString()}. The payment is on chain.`
+                : pendingWhy
+          }
+          txid={pendingTxid}
+        />
+        {runError && <Callout tone="danger">{runError}</Callout>}
+        {(runError || runPhase === "pending" || runPhase === "confirmed") && (
+          <Button
+            variant={runPhase === "confirmed" ? "primary" : "secondary"}
+            fullWidth
+            onClick={() => {
+              setRunPhase(null);
+              setRunError(null);
+              setPendingTxid(null);
+              setPendingWhy(null);
+              setMinedHeight(null);
+              if (runPhase === "confirmed") setStatus("");
+            }}
+          >
+            {runPhase === "confirmed"
+              ? "Send another"
+              : runError
+                ? "Back to send"
+                : "Hide this. Activity keeps the pending send."}
+          </Button>
+        )}
+        {status && !runError && <Callout tone={statusTone}>{status}</Callout>}
+      </Screen>
+    );
+  }
 
   return (
     <Screen>
@@ -844,7 +1018,11 @@ function SendView() {
         src="./logo.jpg"
         alt="Nozy Wallet"
       />
-      <PageHeader title="Send" description="Shielded Orchard/Ironwood transfer from your synced notes." />
+      <PageHeader
+        title="Send"
+        description="Shielded Orchard/Ironwood transfer from your synced notes."
+        trailing={<Pill tone="neutral">v{chrome.runtime.getManifest().version}</Pill>}
+      />
       <SendEgressBadge compact />
 
       <Input
@@ -855,7 +1033,7 @@ function SendView() {
           recipientClass.kind === "invalid"
             ? recipientClass.message
             : liveLookup?.status === "unresolved"
-              ? `No Zcash name registered for “${liveLookup.name}”.`
+              ? formatUnresolvedZnsLabel(liveLookup.name)
               : liveLookup?.status === "error"
                 ? liveLookup.message
                 : null
@@ -887,15 +1065,16 @@ function SendView() {
       )}
       {recipientClass.kind === "valid_address" && (
         <Hint style={{ color: "var(--nw-success)" }}>
-          Valid address{resolvedName ? ` · ${resolvedName}` : ""}
+          {formatValidAddressLabel()}
+          {resolvedName ? ` · ${resolvedName}` : ""}
         </Hint>
       )}
       {recipientClass.kind === "likely_name" && liveLookup?.status === "resolving" && (
-        <Hint>Checking Zcash name…</Hint>
+        <Hint>{formatCheckingZnsLabel()}</Hint>
       )}
       {recipientClass.kind === "likely_name" && liveLookup?.status === "resolved" && (
         <Hint style={{ color: "var(--nw-success)" }}>
-          Valid ZNS · {liveLookup.name} → {liveLookup.address.slice(0, 16)}…
+          {formatValidZnsLabel(liveLookup.name, liveLookup.address)}
         </Hint>
       )}
 
@@ -917,6 +1096,29 @@ function SendView() {
         onChange={(e) => setMemo(e.target.value)}
       />
 
+      <Card className="space-y-1.5">
+        <StatRow
+          label="Network fee"
+          tone="accent"
+          value={
+            !feeQuoteReady
+              ? "Calculating…"
+              : quotedFeeZats != null
+                ? `${(quotedFeeZats / 1e8).toFixed(8)} ZEC`
+                : "Unavailable until the node answers"
+          }
+        />
+        {quotedFeeZats != null && (
+          <Hint>{quotedFeeZats.toLocaleString()} zats. This is included before you confirm.</Hint>
+        )}
+        {amountZec != null && quotedFeeZats != null && (
+          <StatRow
+            label="Total"
+            value={`${((Math.round(amountZec * 1e8) + quotedFeeZats) / 1e8).toFixed(8)} ZEC`}
+          />
+        )}
+      </Card>
+
       {!preflight ? (
         <Button
           variant="primary"
@@ -935,8 +1137,13 @@ function SendView() {
               value={`${zatsToZec(preflight.requestedAmount)} ZEC`}
             />
             <StatRow
-              label="Fee"
-              value={`${preflight.fee} zats · ${(preflight.fee / 1e8).toFixed(8)} ZEC`}
+              label="Network fee"
+              tone="accent"
+              value={`${(preflight.fee / 1e8).toFixed(8)} ZEC · ${preflight.fee.toLocaleString()} zats`}
+            />
+            <StatRow
+              label="Total"
+              value={`${((preflight.requestedAmount + preflight.fee) / 1e8).toFixed(8)} ZEC`}
             />
             <StatRow
               label="Input notes"
@@ -1848,6 +2055,10 @@ function SettingsView({
         variant="settings"
         initialEndpoint={endpoint}
         onConnected={(url) => {
+          if (isPublicLwdUrl(url)) {
+            setMsg("NozyWallet sync connected. Sending still uses a local node when you have one.");
+            return;
+          }
           void onEndpointChange(url);
           setMsg("Node connected and saved.");
         }}
@@ -1904,6 +2115,11 @@ function SettingsView({
             Save
           </Button>
         </div>
+        <Hint>
+          Idle lock waits while a sync is still catching up, so the popout and full-page
+          dashboard can sit idle without stopping the scan. After the wallet is caught up,
+          idle time locks it again.
+        </Hint>
         <Button variant="secondary" icon="lock" fullWidth onClick={onLock}>
           Lock wallet
         </Button>
@@ -2108,7 +2324,7 @@ function ChainSyncPopup({
   scan: WalletScanProgressResult | null;
   onOpenSync: () => void;
 }) {
-  if (!isScanInProgress(scan) || !scan) return null;
+  if (!scan || !isScanInProgress(scan)) return null;
   const tip = Math.floor(Number(scan.endHeight ?? 0));
   const cursor = Number(scan.currentHeight ?? 0);
   const synced =
@@ -2188,7 +2404,9 @@ export function App() {
     const id = setInterval(() => {
       extensionApi.walletGetPendingApprovals().then(setApprovals).catch(() => undefined);
     }, 1500);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+    };
   }, []);
 
   useEffect(() => {
@@ -2231,7 +2449,7 @@ export function App() {
             });
         }
       } catch {
-        if (!cancelled) setScanProgress({ status: "idle" });
+        /* keep the last scan progress */
       }
     }
     tick();
@@ -2354,6 +2572,7 @@ export function App() {
             status={status}
             txs={txs}
             scan={scanProgress}
+            onAccountsChanged={() => void refresh()}
           onRetry={async (id) => {
             await extensionApi.walletRetryBroadcast(id);
             await refresh();
@@ -2365,10 +2584,25 @@ export function App() {
         />
       )}
       {view === "send" && <SendView />}
+      {view === "activity" && (
+        <ActivityView
+          pageMode={pageUnlocked}
+          txs={txs}
+          onRetry={async (id) => {
+            await extensionApi.walletRetryBroadcast(id);
+            await refresh();
+          }}
+          onSpeedUp={async (id) => {
+            await extensionApi.walletSpeedUp(id);
+            await refresh();
+          }}
+        />
+      )}
       {view === "receive" && <ReceiveView status={status} />}
       {view === "companion" && <CompanionView />}
       {view === "vote" && <VoteView />}
       {view === "crosslink" && <CrosslinkComingSoon />}
+      {view === "rhea" && <RheaView />}
       {view === "browser" && <BrowserView />}
       {view === "settings" && (
         <SettingsView
@@ -2407,6 +2641,8 @@ export function App() {
         view={view}
         address={status?.address ?? null}
         accountName={status?.activeAccount?.name}
+        unlocked={Boolean(status?.unlocked)}
+        onAccountChanged={() => void refresh()}
         onNavigate={(next) => {
           setMoreOpen(false);
           setView(next);

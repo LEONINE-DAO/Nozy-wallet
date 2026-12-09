@@ -32,6 +32,9 @@ pub struct SyncCompactOptions {
     /// Persist `sync_meta.last_compact_progress` at least once every `N` successfully written blocks.
     /// Minimum effective value is `1` (every block).
     pub persist_progress_every: u64,
+    /// Inclusive heights for the whole sync the UI should measure, when a chunk is only part of it.
+    /// `None` measures this call's own range.
+    pub progress_span: Option<(u64, u64)>,
 }
 
 impl Default for SyncCompactOptions {
@@ -39,6 +42,7 @@ impl Default for SyncCompactOptions {
         Self {
             resume_from_store: false,
             persist_progress_every: 32,
+            progress_span: None,
         }
     }
 }
@@ -95,6 +99,29 @@ pub fn requested_start_height_for_tip_sync(
     })
 }
 
+/// One `GetBlockRange` stream. A restore from an older birthday is many of these,
+/// so a dropped HTTP/2 stream can resume from the last saved height.
+const COMPACT_SYNC_CHUNK_BLOCKS: u64 = 2_000;
+
+/// Best-effort UI file next to the compact cache. Heights only; no keys or addresses.
+pub fn publish_sync_progress(
+    store: &LwdCompactStore,
+    phase: &str,
+    height: u64,
+    start: u64,
+    end: u64,
+) {
+    if !matches!(phase, "download" | "scan" | "done") {
+        return;
+    }
+    let Some(dir) = store.path().parent() else {
+        return;
+    };
+    let body =
+        format!("{{\"phase\":\"{phase}\",\"height\":{height},\"start\":{start},\"end\":{end}}}\n");
+    let _ = std::fs::write(dir.join("sync_progress.json"), body);
+}
+
 /// Download compact blocks from the next missing height through the current lightwalletd tip.
 ///
 /// Uses [`sync_compact_range_with_options`] with `resume_from_store: true` so retries stay idempotent.
@@ -114,32 +141,90 @@ pub async fn sync_compact_to_tip_with_options(
 ) -> ZeakingResult<SyncCompactToTipStats> {
     let tip = chain_tip_height(client).await?;
     let _pruned = prune_stale_compact_cache(store, tip)?;
+    let backfilled = backfill_compact_gap(client, store, options.start_floor, tip).await?;
     let start = requested_start_height_for_tip_sync(store, options.start_floor)?;
     // Store already has `tip` (next height is tip+1). Do not call GetBlockRange with end < start.
     if start > tip {
+        let span_start = options.start_floor.unwrap_or(start);
+        publish_sync_progress(store, "download", tip, span_start, tip);
         return Ok(SyncCompactToTipStats {
             chain_tip: tip,
-            blocks_written: 0,
+            blocks_written: backfilled,
             range_start_requested: start,
             range_start_effective: start,
             range_end: tip,
             already_at_tip: true,
         });
     }
+    let span_start = options.start_floor.unwrap_or(start);
     let compact = SyncCompactOptions {
         resume_from_store: true,
         persist_progress_every: options.persist_progress_every,
+        progress_span: Some((span_start, tip)),
     };
-    let stats = sync_compact_range_with_options(client, store, start, tip, compact).await?;
-    let already_at_tip = stats.range_start_effective > stats.range_end;
+    publish_sync_progress(store, "download", span_start, span_start, tip);
+    let mut blocks_written = backfilled;
+    let mut cursor = start;
+    while cursor <= tip {
+        let end = cursor
+            .saturating_add(COMPACT_SYNC_CHUNK_BLOCKS - 1)
+            .min(tip);
+        let stats =
+            sync_compact_range_with_options(client, store, cursor, end, compact.clone()).await?;
+        blocks_written = blocks_written.saturating_add(stats.blocks_written);
+        cursor = end.saturating_add(1);
+    }
     Ok(SyncCompactToTipStats {
         chain_tip: tip,
-        blocks_written: stats.blocks_written,
-        range_start_requested: stats.range_start_requested,
-        range_start_effective: stats.range_start_effective,
-        range_end: stats.range_end,
-        already_at_tip,
+        blocks_written,
+        range_start_requested: start,
+        range_start_effective: start,
+        range_end: tip,
+        already_at_tip: false,
     })
+}
+
+/// The cache can already hold blocks near the tip while a restore birthday is older.
+/// `resume_from_store` would skip that gap, so fetch it explicitly.
+async fn backfill_compact_gap(
+    client: &mut LwdClient,
+    store: &LwdCompactStore,
+    start_floor: Option<u64>,
+    tip: u64,
+) -> ZeakingResult<u64> {
+    let Some(floor) = start_floor else {
+        return Ok(0);
+    };
+    if floor > tip {
+        return Ok(0);
+    }
+    let Some(max_h) = store.max_compact_height()? else {
+        return Ok(0);
+    };
+    let gap_end = max_h.min(tip);
+    let compact = SyncCompactOptions {
+        resume_from_store: false,
+        persist_progress_every: 32,
+        progress_span: Some((floor, tip)),
+    };
+    let mut written = 0u64;
+    let mut last_cursor = None;
+    while let Some(cursor) = store.first_missing_height(floor, gap_end)? {
+        if last_cursor == Some(cursor) {
+            break;
+        }
+        last_cursor = Some(cursor);
+        let end = cursor
+            .saturating_add(COMPACT_SYNC_CHUNK_BLOCKS - 1)
+            .min(gap_end);
+        let stats =
+            sync_compact_range_with_options(client, store, cursor, end, compact.clone()).await?;
+        written = written.saturating_add(stats.blocks_written);
+        if stats.blocks_written == 0 {
+            break;
+        }
+    }
+    Ok(written)
 }
 
 /// Same as [`sync_compact_to_tip_with_options`] with [`SyncCompactToTipOptions::default`].
@@ -241,8 +326,10 @@ pub async fn sync_compact_range_with_options(
         };
         store.put_compact_block(height, hash, &buf)?;
         count += 1;
-        if count.is_multiple_of(every) || height == end {
+        if count == 1 || count.is_multiple_of(every) || height == end {
             store.set_meta("last_compact_progress", &height.to_string())?;
+            let (span_start, span_end) = options.progress_span.unwrap_or((start, end));
+            publish_sync_progress(store, "download", height, span_start, span_end);
         }
     }
 
@@ -348,7 +435,13 @@ mod tests {
         assert_eq!(compact_sync_progress_height(&store).unwrap(), None);
         store.set_meta("last_compact_progress", " 100500 ").unwrap();
         assert_eq!(compact_sync_progress_height(&store).unwrap(), Some(100500));
+        publish_sync_progress(&store, "download", 100_500, 100_000, 101_000);
+        let progress =
+            std::fs::read_to_string(path.parent().unwrap().join("sync_progress.json")).unwrap();
+        assert!(progress.contains("\"height\":100500"));
+        assert!(progress.contains("\"phase\":\"download\""));
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.parent().unwrap().join("sync_progress.json"));
     }
 
     #[test]
@@ -406,6 +499,10 @@ mod tests {
             requested_start_height_for_tip_sync(&store, Some(200)).unwrap(),
             200
         );
+        store.put_compact_block(90, None, &[9]).unwrap();
+        store.put_compact_block(92, None, &[9]).unwrap();
+        assert_eq!(store.first_missing_height(90, 100).unwrap(), Some(91));
+        assert_eq!(store.first_missing_height(50, 100).unwrap(), Some(50));
         let _ = std::fs::remove_file(&path);
     }
 }

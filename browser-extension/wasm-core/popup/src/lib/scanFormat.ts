@@ -15,14 +15,9 @@ export function scanPercentDisplay(scan: WalletScanProgressResult | null | undef
   return Math.min(100, Math.max(0, pct));
 }
 
-/** True only while a scan is running and has not reached 100%. Used to show/hide the chain-sync popup. */
+/** True only while blocks are still being scanned. A caught-up wallet (100% or tip-watch) is not in progress. */
 export function isScanInProgress(scan: WalletScanProgressResult | null | undefined): boolean {
-  if (!scan || scan.status !== "scanning") return false;
-  const done = scan.scannedBlocks;
-  const total = scan.totalBlocks;
-  if (typeof done === "number" && typeof total === "number" && total > 0 && done >= total) {
-    return false;
-  }
+  if (scan?.status !== "scanning") return false;
   return scanPercentDisplay(scan) < 100;
 }
 

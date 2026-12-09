@@ -76,6 +76,7 @@ export function WelcomeScreen({ navigation }: Props) {
     null,
   );
   const [mnemonicCopied, setMnemonicCopied] = useState(false);
+  const [copyFlash, setCopyFlash] = useState(false);
 
   const [mnemonic, setMnemonic] = useState("");
   const [restorePassword, setRestorePassword] = useState("");
@@ -266,7 +267,7 @@ export function WelcomeScreen({ navigation }: Props) {
 
   async function handleCreateWallet() {
     if (!createPassword.trim()) {
-      setError("A password is required to create a wallet via the companion API.");
+      setError("A password is required to create a wallet.");
       return;
     }
     if (createPassword !== confirmPassword) {
@@ -363,7 +364,13 @@ export function WelcomeScreen({ navigation }: Props) {
     if (!generatedMnemonic) return;
     await Clipboard.setStringAsync(generatedMnemonic);
     setMnemonicCopied(true);
-    setTimeout(() => setMnemonicCopied(false), 2000);
+    setCopyFlash(true);
+    setTimeout(() => setCopyFlash(false), 2000);
+  }
+
+  async function handlePasteMnemonic() {
+    const fromClipboard = (await Clipboard.getStringAsync()).trim();
+    if (fromClipboard) setMnemonic(fromClipboard);
   }
 
   function handleMnemonicConfirmed() {
@@ -398,8 +405,8 @@ export function WelcomeScreen({ navigation }: Props) {
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Save Your Recovery Phrase</Text>
             <Text style={styles.subtitle}>
-              Write down these 24 words in order. Store them in a safe place.
-              Away from nozy people. You'll need this to recover your wallet.
+              Write these 24 words down in order and keep them somewhere safe.
+              You will need them to recover this wallet.
             </Text>
             <View style={styles.warnBox}>
               <Text style={styles.warnTitle}>
@@ -414,13 +421,18 @@ export function WelcomeScreen({ navigation }: Props) {
                 {generatedMnemonic.split(" ").map((word, index) => (
                   <View key={`${index}-${word}`} style={styles.mnemonicCell}>
                     <Text style={styles.mnemonicIndex}>{index + 1}.</Text>
-                    <Text style={styles.mnemonicWord}>{word}</Text>
+                    <Text style={styles.mnemonicWord} selectable>
+                      {word}
+                    </Text>
                   </View>
                 ))}
               </View>
             </Card>
+            <Text style={styles.mnemonicPlain} selectable>
+              {generatedMnemonic}
+            </Text>
             <Button
-              label={mnemonicCopied ? "Copied!" : "Copy Recovery Phrase"}
+              label={copyFlash ? "Copied!" : "Copy recovery phrase"}
               onPress={() => void handleMnemonicCopied()}
               variant={mnemonicCopied ? "secondary" : "primary"}
               size="lg"
@@ -439,7 +451,7 @@ export function WelcomeScreen({ navigation }: Props) {
             {!walletExistsOnDisk && !checking ? (
               <Text style={styles.lead}>
                 {isOnDeviceNativeAvailable
-                  ? "Keys stay on this phone. If this phone is not using a Zebrad or Zakura node, sync can use the Nozy server."
+                  ? "Keys stay on this phone. Sync uses the Nozy server or a node on your home network."
                   : "Experience private finance. Keys stay on this phone."}
               </Text>
             ) : null}
@@ -448,8 +460,7 @@ export function WelcomeScreen({ navigation }: Props) {
               <Card variant="elevated" padding="lg">
                 <Text style={styles.sectionTitle}>Connect</Text>
                 <Text style={styles.subtitle}>
-                  Use a local node, or the Nozy server. Keys stay on this phone.
-                  Other servers, including zec.rocks, are not used.
+                  Use a local node or the Nozy server. Keys stay on this phone.
                 </Text>
                 <Button
                   label="NozyWallet"
@@ -588,8 +599,7 @@ export function WelcomeScreen({ navigation }: Props) {
             <Card variant="elevated" padding="lg">
               <Text style={styles.sectionTitle}>Create New Wallet</Text>
               <Text style={styles.subtitle}>
-                Only if you have never created a Nozy wallet. This will not
-                match Desktop if you already have a recovery phrase.
+                Choose a password. Write down the 24 words on the next screen.
               </Text>
               <Input
                 label="Password"
@@ -632,18 +642,26 @@ export function WelcomeScreen({ navigation }: Props) {
             <Card variant="elevated" padding="lg">
               <Text style={styles.sectionTitle}>Restore Desktop wallet</Text>
               <Text style={styles.subtitle}>
-                Enter the same 24-word phrase as Nozy Desktop. Phone, Desktop,
-                CLI, and the browser extension should all show that wallet.
-                On-device sync starts at NU5 / Orchard unless you set an earlier
-                restore height (needed for pre-2022 Sapling notes).
+                Paste or type your 24-word recovery phrase. Use the same phrase
+                as your other Nozy wallets.
               </Text>
               <Textarea
-                label="Seed Phrase (Mnemonic)"
-                placeholder="Enter your 24-word seed phrase..."
+                label="Recovery phrase"
+                placeholder="Paste or type your 24 words"
                 value={mnemonic}
                 onChangeText={setMnemonic}
                 autoCapitalize="none"
                 autoCorrect={false}
+                spellCheck={false}
+                textContentType="none"
+                autoComplete="off"
+                importantForAutofill="no"
+                contextMenuHidden={false}
+              />
+              <Button
+                label="Paste from clipboard"
+                variant="secondary"
+                onPress={() => void handlePasteMnemonic()}
               />
               <Input
                 label="New Password"
@@ -654,13 +672,19 @@ export function WelcomeScreen({ navigation }: Props) {
               />
               {isOnDeviceNativeAvailable ? (
                 <Input
-                  label="Restore from height (optional)"
-                  placeholder="1687104 — NU5 / Orchard if blank"
+                  label="Birthday height"
+                  placeholder="Block height where this wallet started"
                   value={restoreHeight}
                   onChangeText={setRestoreHeight}
                   keyboardType="number-pad"
                   autoCapitalize="none"
                 />
+              ) : null}
+              {isOnDeviceNativeAvailable ? (
+                <Text style={styles.subtitle}>
+                  Nozy scans forward from this block for your notes. Use the
+                  height from when this wallet was created.
+                </Text>
               ) : null}
               <Pressable onPress={() => setShowRestorePass((v) => !v)}>
                 <Text style={styles.toggle}>
@@ -859,6 +883,12 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: fontSize.sm,
     fontWeight: "600",
+  },
+  mnemonicPlain: {
+    color: colors.text,
+    fontSize: fontSize.sm,
+    lineHeight: 22,
+    textAlign: "center",
   },
   tip: {
     backgroundColor: colors.surface,

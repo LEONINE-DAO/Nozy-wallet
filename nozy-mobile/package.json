@@ -2,7 +2,7 @@
   "name": "nozy-mobile",
   "description": "NozyWallet mobile companion — private Zcash wallet via nozywallet-api",
   "license": "0BSD",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
@@ -13,7 +13,8 @@
     "postinstall": "node scripts/patch-image-size-cjs.cjs",
     "build:android": "eas build --platform android --profile production",
     "build:android:preview": "eas build --platform android --profile preview",
-    "build:ios": "eas build --platform ios --profile production"
+    "build:ios": "eas build --platform ios --profile production",
+    "eas-build-pre-install": "bash ./scripts/eas-ios-ffi.sh"
   },
   "dependencies": {
     "@expo/metro-runtime": "~4.0.1",

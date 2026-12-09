@@ -15,13 +15,12 @@ export function NetworkPrivacySettings({ onBack }: Props) {
       >
         <Text style={styles.title}>Network privacy</Text>
         <Text style={styles.body}>
-          Compact sync uses the Nozy server at
-          https://lwd.nozywallet.org:443, or a node on your home network. That
-          server sees your IP and that you are syncing — not your seed or keys.
+          Sync uses the Nozy server or a node on your home network. The server
+          can see your IP and that you are syncing — not your seed or keys.
         </Text>
         <Text style={styles.body}>
-          Other servers, including zec.rocks, are not used. A node you run
-          yourself on this phone, this computer, or your home network is allowed.
+          A node you run yourself on this phone, this computer, or your home
+          network is also allowed.
         </Text>
       </ScrollView>
     </SafeAreaView>

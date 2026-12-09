@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Continue"
 $Rpc = "http://127.0.0.1:18232"
 $Log = "C:\Users\User\NozyWallet\tools\crosslink\sync-watch.log"
-$GuiName = "zebrad_v15_win32"
+$GuiName = "zebra-crosslink_v20_win32"
 $TargetHeight = 280000
 $IntervalSec = 20
 $history = New-Object System.Collections.Generic.List[int]
@@ -17,7 +17,7 @@ function Invoke-Rpc([string]$method) {
 "$(Get-Date -Format o) watch started target>=$TargetHeight" | Tee-Object -FilePath $Log
 
 while ($true) {
-    $gui = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like "zebrad*" }
+    $gui = Get-Process -Name $GuiName -ErrorAction SilentlyContinue
     if (-not $gui) {
         $msg = "$(Get-Date -Format o) CRASHED: GUI process gone"
         $msg | Tee-Object -FilePath $Log -Append

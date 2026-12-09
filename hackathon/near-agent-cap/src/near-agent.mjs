@@ -84,6 +84,15 @@ export function interpret(text) {
   if (/\b(zec|shielded)\b/.test(lower) && /\b(swap|intents?)\b/.test(lower)) {
     return { chain: "near", kind: "zec-intent" };
   }
+  if (
+    /\b(api request|per request|one api)\b/.test(lower) ||
+    (/\bapi\b/.test(lower) && /\b(request|call)\b/.test(lower) && !/\bhire\b/.test(lower) && !/\bearn\b/.test(lower))
+  ) {
+    if (payee.endsWith(".near") || /\b(swap|intents?)\b/.test(lower)) {
+      return { chain: "near", kind: "zec-intent" };
+    }
+    return { chain: "zcash", kind: "api-request", amount: amount || "0.01", purpose: "api" };
+  }
   if (/\bhire\b/.test(lower)) {
     return { chain: "near", kind: "hire", amount: amount || "1", to: payee, purpose };
   }
@@ -270,6 +279,29 @@ export function propose(input) {
       frost: { threshold: 2, agentHoldsShare: false, pool: "orchard" },
       reason:
         "The Zcash wallet broadcasts the accepted amount after two FROST signers authorize it. This desk holds no spend share.",
+    };
+  }
+
+  if (read.kind === "api-request") {
+    if (String(read.to ?? "").endsWith(".near")) {
+      return {
+        ok: false,
+        agent: "near",
+        reason: "Shielded ZEC does not go through NEAR Intents.",
+      };
+    }
+    return {
+      ok: false,
+      agent: "zcash",
+      handoff: "api-request",
+      rail: "zcash",
+      pool: "orchard",
+      purpose: "api",
+      amount: read.amount,
+      payerAccount: false,
+      result: null,
+      released: false,
+      reason: "Pay the Orchard invoice. The API result stays closed until that note is confirmed.",
     };
   }
 

@@ -33,7 +33,8 @@ pub use submit::{
 };
 pub use sync::{
     chain_tip_height, compact_sync_progress_height, fetch_compact_scan_blocks,
-    prune_stale_compact_cache, requested_start_height_for_tip_sync, sync_compact_range,
-    sync_compact_range_with_options, sync_compact_to_tip, sync_compact_to_tip_with_options,
-    SyncCompactOptions, SyncCompactStats, SyncCompactToTipOptions, SyncCompactToTipStats,
+    prune_stale_compact_cache, publish_sync_progress, requested_start_height_for_tip_sync,
+    sync_compact_range, sync_compact_range_with_options, sync_compact_to_tip,
+    sync_compact_to_tip_with_options, SyncCompactOptions, SyncCompactStats,
+    SyncCompactToTipOptions, SyncCompactToTipStats,
 };

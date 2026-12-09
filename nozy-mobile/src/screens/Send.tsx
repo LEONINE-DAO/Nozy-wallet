@@ -7,6 +7,7 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from "react-native";
@@ -25,7 +26,14 @@ import { subscribeWalletSync } from "../services/walletAutoSync";
 import { loadHideBalances } from "../lib/displayPrefs";
 import { formatUsd, getZecUsdPrice } from "../lib/zecPrice";
 import {
+  classifyRecipientInput,
+  formatCheckingZnsLabel,
+  formatInvalidRecipientLabel,
+  formatUnresolvedZnsLabel,
+  formatValidAddressLabel,
+  formatValidZnsLabel,
   resolveSendRecipient,
+  resolveZnsName,
   type ZnsRegistration,
 } from "../lib/zns";
 import {
@@ -47,16 +55,19 @@ type Props = CompositeScreenProps<
   NativeStackScreenProps<RootStackParamList>
 >;
 
+async function lookupPublicZns(
+  name: string,
+  network?: "mainnet" | "testnet",
+): Promise<ZnsRegistration | null> {
+  return resolveZnsName(name, network ?? "mainnet");
+}
+
 async function resolveRecipientOrThrow(raw: string): Promise<string> {
-  const result = await resolveSendRecipient(raw, async (name, network) => {
-    const res = await api.resolveZnsName({ name, network });
-    if (!res.found || !res.registration?.address) return null;
-    return res.registration as ZnsRegistration;
-  });
+  const result = await resolveSendRecipient(raw, lookupPublicZns, "mainnet");
   if (result.kind === "address") return result.address;
   if (result.kind === "name") return result.registration.address;
   if (result.kind === "unresolved") {
-    throw new Error(`No Zcash name registered for “${result.name}”.`);
+    throw new Error(formatUnresolvedZnsLabel(result.name));
   }
   throw new Error(result.message);
 }
@@ -74,13 +85,19 @@ export function SendScreen({ navigation, route }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
-  const [resolvedHint, setResolvedHint] = useState("");
+  const [recipientStatus, setRecipientStatus] = useState("");
+  const [recipientStatusTone, setRecipientStatusTone] = useState<"ok" | "bad" | "muted">(
+    "muted",
+  );
   const [spendable, setSpendable] = useState<number | null>(null);
   const [maxNoteZats, setMaxNoteZats] = useState<number | null>(null);
   const [unspentNoteCount, setUnspentNoteCount] = useState(0);
   const [usdPerZec, setUsdPerZec] = useState<number | null>(null);
   const [priceReady, setPriceReady] = useState(false);
   const [hideBalances, setHideBalances] = useState(false);
+  const [fasterInclusion, setFasterInclusion] = useState(true);
+  const [marginalFeeZats, setMarginalFeeZats] = useState<number | null>(null);
+  const [quotedFeeZats, setQuotedFeeZats] = useState<number | null>(null);
   const onDevice = backendMode === "on_device";
 
   const loadSpendable = useCallback(async () => {
@@ -126,6 +143,84 @@ export function SendScreen({ navigation, route }: Props) {
     }
   }, [route.params?.recipient]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setQuotedFeeZats(null);
+    api
+      .estimateFee({ priority: fasterInclusion, memo: memo.trim() || undefined })
+      .then((quote) => {
+        if (cancelled) return;
+        setQuotedFeeZats(quote.fee_zatoshis);
+        setMarginalFeeZats(quote.marginal_fee_zatoshis ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setQuotedFeeZats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fasterInclusion, memo]);
+
+  useEffect(() => {
+    const trimmed = recipient.trim();
+    const classified = classifyRecipientInput(trimmed, "mainnet");
+    if (classified.kind === "empty") {
+      setRecipientStatus("");
+      setRecipientStatusTone("muted");
+      return;
+    }
+    if (classified.kind === "valid_address") {
+      setRecipientStatus(formatValidAddressLabel());
+      setRecipientStatusTone("ok");
+      return;
+    }
+    if (classified.kind === "invalid") {
+      setRecipientStatus(formatInvalidRecipientLabel(classified.message));
+      setRecipientStatusTone("bad");
+      return;
+    }
+    let cancelled = false;
+    setRecipientStatus(formatCheckingZnsLabel());
+    setRecipientStatusTone("muted");
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const result = await resolveSendRecipient(trimmed, lookupPublicZns, "mainnet");
+          if (cancelled) return;
+          if (result.kind === "name") {
+            setRecipientStatus(
+              formatValidZnsLabel(result.name, result.registration.address),
+            );
+            setRecipientStatusTone("ok");
+            return;
+          }
+          if (result.kind === "unresolved") {
+            setRecipientStatus(formatUnresolvedZnsLabel(result.name));
+            setRecipientStatusTone("bad");
+            return;
+          }
+          if (result.kind === "address") {
+            setRecipientStatus(formatValidAddressLabel());
+            setRecipientStatusTone("ok");
+            return;
+          }
+          setRecipientStatus(formatInvalidRecipientLabel(result.message));
+          setRecipientStatusTone("bad");
+        } catch (e) {
+          if (cancelled) return;
+          setRecipientStatus(
+            e instanceof Error ? e.message : "Could not check Zcash name.",
+          );
+          setRecipientStatusTone("bad");
+        }
+      })();
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [recipient]);
+
   function openStackScreen(name: "AddressBook" | "Keystone") {
     navigation.getParent()?.navigate(name);
   }
@@ -133,14 +228,15 @@ export function SendScreen({ navigation, route }: Props) {
   async function handleSend() {
     setError("");
     setResult("");
-    setResolvedHint("");
     const parsed = parseZecAmount(amount);
     if (!recipient.trim() || Number.isNaN(parsed) || parsed <= 0) {
       setError("Enter a valid recipient and amount");
       return;
     }
 
-    const feeZatsNow = phoneSendFeeZats(memo);
+    const feeZatsNow =
+      quotedFeeZats ??
+      phoneSendFeeZats(memo, { priority: fasterInclusion, marginalFeeZats });
     const sourceZatsNow = onDevice
       ? maxNoteZats
       : spendable == null
@@ -161,12 +257,13 @@ export function SendScreen({ navigation, route }: Props) {
         }
         const resolved = await resolveRecipientOrThrow(recipient);
         if (resolved !== recipient.trim()) {
-          setResolvedHint(`Resolved → ${resolved.slice(0, 16)}…`);
         }
         const txid = await onDeviceSendPayment({
           recipient: resolved,
           amountZec: parsed,
           memo: memo.trim() || undefined,
+          priority: fasterInclusion,
+          marginalFeeZats,
         });
         setResult(`Sent. TXID ${txid}`);
         setAmount("");
@@ -175,12 +272,12 @@ export function SendScreen({ navigation, route }: Props) {
       }
       const resolved = await resolveRecipientOrThrow(recipient);
       if (resolved !== recipient.trim()) {
-        setResolvedHint(`Resolved → ${resolved.slice(0, 16)}…`);
       }
       const res = await api.sendTransaction({
         recipient: resolved,
         amount: parsed,
         memo: memo.trim() || undefined,
+        priority: fasterInclusion,
         password: password || undefined,
       });
       if (res.success) {
@@ -198,7 +295,8 @@ export function SendScreen({ navigation, route }: Props) {
     }
   }
 
-  const feeZats = phoneSendFeeZats(memo);
+  const feeZats =
+    quotedFeeZats ?? phoneSendFeeZats(memo, { priority: fasterInclusion, marginalFeeZats });
   const sourceZats = onDevice
     ? maxNoteZats
     : spendable == null
@@ -249,12 +347,23 @@ export function SendScreen({ navigation, route }: Props) {
             value={recipient}
             onChangeText={(t) => {
               setRecipient(t);
-              setResolvedHint("");
             }}
             autoCapitalize="none"
-            placeholder="u1… or zoie"
+            placeholder="u1… or nozywallet.zec"
           />
-          {resolvedHint ? <Text style={styles.ok}>{resolvedHint}</Text> : null}
+          {recipientStatus ? (
+            <Text
+              style={
+                recipientStatusTone === "ok"
+                  ? styles.ok
+                  : recipientStatusTone === "bad"
+                    ? styles.bad
+                    : styles.mutedStatus
+              }
+            >
+              {recipientStatus}
+            </Text>
+          ) : null}
           <Button
             label="Pick from address book"
             variant="ghost"
@@ -285,8 +394,18 @@ export function SendScreen({ navigation, route }: Props) {
             placeholder="Private memo"
           />
 
+          <View style={styles.inclusionRow}>
+            <View style={styles.inclusionCopy}>
+              <Text style={styles.inclusionTitle}>Faster inclusion (10× standard fee)</Text>
+              <Text style={styles.fee}>
+                Pays ten times the fee reported by the node. Turn off to pay the standard fee.
+              </Text>
+            </View>
+            <Switch value={fasterInclusion} onValueChange={setFasterInclusion} />
+          </View>
           <Text style={styles.fee}>
-            Network fee {formatZats(feeZats)} ZEC (ZIP-317 × 4)
+            Network fee {formatZats(feeZats)} ZEC
+            {fasterInclusion ? " (10× standard)" : " (standard)"}
           </Text>
           {maxSendZats != null && !hideBalances ? (
             <Text style={styles.fee}>You can send up to {formatZats(maxSendZats)} ZEC</Text>
@@ -349,6 +468,11 @@ const styles = StyleSheet.create({
     marginTop: -spacing.sm,
   },
   fee: { color: colors.textFaint, fontSize: fontSize.sm },
+  inclusionRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  inclusionCopy: { flex: 1, gap: spacing.xs },
+  inclusionTitle: { color: colors.text, fontSize: fontSize.sm, fontWeight: "600" },
   error: { color: colors.error, fontSize: fontSize.sm },
   ok: { color: colors.success, fontSize: fontSize.sm },
+  bad: { color: colors.error, fontSize: fontSize.sm, fontWeight: "600" },
+  mutedStatus: { color: colors.textFaint, fontSize: fontSize.sm },
 });

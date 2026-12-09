@@ -11,6 +11,7 @@ describe("isNymVpnOnrampUrl", () => {
   it("does not treat general sites as onramp", () => {
     expect(isNymVpnOnrampUrl("https://z.cash")).toBe(false);
     expect(isNymVpnOnrampUrl("https://forum.zcashcommunity.com")).toBe(false);
+    expect(isNymVpnOnrampUrl("https://openzcash.org/zcg")).toBe(false);
     expect(isNymVpnOnrampUrl("javascript:alert(1)")).toBe(false);
   });
 });

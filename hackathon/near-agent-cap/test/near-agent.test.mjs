@@ -213,6 +213,24 @@ test("the NEAR agent can earn without signing", () => {
   assert.equal(result.invoice.agentMaySign, false);
 });
 
+test("an api request is one orchard invoice and the result stays closed", () => {
+  const result = propose({ text: "api request 0.01 shielded zec" });
+  assert.equal(result.ok, false);
+  assert.equal(result.handoff, "api-request");
+  assert.equal(result.pool, "orchard");
+  assert.equal(result.payerAccount, false);
+  assert.equal(result.result, null);
+  assert.equal(result.released, false);
+  assert.equal(result.swap, undefined);
+  assert.equal(result.amount, "0.01");
+});
+
+test("an api request to a NEAR account stays off NEAR Intents", () => {
+  const result = propose({ text: "api request 0.01 zec to worker.near" });
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /NEAR Intents/);
+});
+
 test("the Zcash agent earns on a shielded invoice", () => {
   const result = propose({ text: "earn 0.02 shielded zec for data" });
   assert.equal(result.ok, true);

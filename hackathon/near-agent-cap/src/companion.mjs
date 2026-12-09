@@ -181,6 +181,49 @@ export function invoiceView(status, json) {
   };
 }
 
+/** One API call, one Orchard invoice. The result stays closed until the note is confirmed. */
+export function openApiInvoice(draft, requestId) {
+  const closed = {
+    requestId,
+    purpose: "api",
+    pool: "orchard",
+    payerAccount: false,
+    released: false,
+    result: null,
+  };
+  if (!draft?.ok) return { ...draft, ...closed };
+  return {
+    ok: true,
+    agent: "zcash",
+    rail: "zcash",
+    ...closed,
+    invoice: {
+      ...draft.invoice,
+      payer: "any Orchard wallet",
+      agent_may_sign: false,
+      settlement:
+        "Any Orchard wallet can pay this invoice. No payer account is created. The API result stays closed until the note is confirmed.",
+    },
+  };
+}
+
+/** Release the stored API request only after the companion confirms the note. */
+export function releaseApiRequest(view, requestId) {
+  if (!view?.ok || !requestId) return view;
+  const released = view.invoice?.release === true;
+  return {
+    ...view,
+    purpose: "api",
+    pool: "orchard",
+    payerAccount: false,
+    requestId,
+    released,
+    result: released
+      ? { requestId, purpose: "api", invoiceId: view.invoice.invoice_id }
+      : null,
+  };
+}
+
 export async function invoiceStatus(id) {
   if (!/^[A-Za-z0-9_-]+$/.test(String(id ?? ""))) {
     return { ok: false, reason: "Invoice id is not valid." };
@@ -231,7 +274,7 @@ export async function unlockWallet(password) {
 
 export async function draftInvoice({ amount, memo, password }) {
   const zec = Number(amount);
-  if (!password) {
+  if (password == null) {
     return { ok: false, reason: "Unlock the human wallet before drafting an invoice." };
   }
   if (!Number.isFinite(zec) || zec <= 0) {

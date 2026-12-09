@@ -9,9 +9,7 @@ use super::types::{
     FinalizedTip, GuardianSnapshot, RawStakingPositions, RosterEntry, StakingAction,
     StakingPositions, WalletSyncStatus,
 };
-use super::{
-    ensure_power_of_ten_bond_zats, normalize_finalizer_address, reverse_bond_pk_hex, staking_day_at,
-};
+use super::{ensure_power_of_ten_bond_zats, normalize_finalizer_address, staking_day_at};
 use crate::config::{BackendKind, WalletConfig};
 use crate::error::{NozyError, NozyResult};
 use crate::zebra_integration::ZebraClient;
@@ -373,9 +371,18 @@ pub async fn tx_finality(client: &ZebraClient, txid: &str) -> NozyResult<Value> 
 }
 
 pub async fn bond_info(client: &ZebraClient, pk_from_positions: &str) -> NozyResult<Value> {
-    let native = reverse_bond_pk_hex(pk_from_positions)?;
+    // v20 getbondinfo takes the byte-reversed pk that wallet_staking_positions already returns.
+    let pk = pk_from_positions.trim().trim_start_matches("0x");
+    if pk.is_empty() {
+        return Err(NozyError::InvalidInput(
+            "Bond key is empty; use the pk from positions".into(),
+        ));
+    }
     client
-        .call_rpc("getbondinfo", Value::Array(vec![Value::String(native)]))
+        .call_rpc(
+            "getbondinfo",
+            Value::Array(vec![Value::String(pk.to_string())]),
+        )
         .await
 }
 

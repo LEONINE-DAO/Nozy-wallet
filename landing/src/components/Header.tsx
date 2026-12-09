@@ -67,6 +67,9 @@ const Header = () => {
           <Link to="/ironwood" className={linkClass}>
             Ironwood
           </Link>
+          <Link to="/status" className={linkClass}>
+            Node
+          </Link>
           <a href="#features" onClick={(e) => handleNavClick(e, "features")} className={linkClass}>
             Features
           </a>
@@ -133,6 +136,13 @@ const Header = () => {
               className="font-display text-xl font-semibold text-[#f5f0e6] py-3 border-b border-[rgba(245,240,230,0.12)]"
             >
               Ironwood
+            </Link>
+            <Link
+              to="/status"
+              onClick={() => setIsMenuOpen(false)}
+              className="font-display text-xl font-semibold text-[#f5f0e6] py-3 border-b border-[rgba(245,240,230,0.12)]"
+            >
+              Node
             </Link>
           </div>
           <div className="mt-8">
