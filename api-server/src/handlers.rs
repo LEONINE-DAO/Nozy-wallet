@@ -165,8 +165,13 @@ pub struct SendTransactionRequest {
     pub amount_zatoshis: Option<u64>,
     pub memo: Option<String>,
     pub zebra_url: Option<String>,
-    #[serde(default)]
+    /// `true` (default) pays 10× the `getstandardfee` conventional fee for inclusion.
+    #[serde(default = "default_send_priority")]
     pub priority: bool,
+}
+
+fn default_send_priority() -> bool {
+    true
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -685,7 +690,8 @@ pub async fn send_transaction(
         }
     };
 
-    let pilot = nozy::PilotSendOptions::for_send();
+    let mut pilot = nozy::PilotSendOptions::for_send();
+    pilot.priority = payload.request.priority;
     let zebra_client = ZebraClient::from_config_with_url(&config, Some(&zebra_url));
     let fee_block = zebra_client.fee_block_for_next_block().await;
     let fee_zatoshis =
@@ -826,23 +832,48 @@ pub async fn send_transaction(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct FeeEstimateQuery {
+    /// `true` (default) is the 10× inclusion fee. `false` is the ZIP-317 standard fee.
+    pub priority: Option<bool>,
+    pub memo: Option<String>,
+}
+
 pub async fn estimate_fee(
+    Query(query): Query<FeeEstimateQuery>,
 ) -> Result<ResponseJson<serde_json::Value>, (StatusCode, ResponseJson<serde_json::Value>)> {
     let config = nozy::load_config();
     let zebra = nozy::ZebraClient::from_config(&config);
     let block = zebra.fee_block_for_next_block().await;
-    let fee_zatoshis = nozy::estimate_orchard_send_fee_zatoshis(None, true, block);
+    let priority = query.priority.unwrap_or(true);
+    let memo = query
+        .memo
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::as_bytes);
+    let fee_zatoshis = nozy::estimate_orchard_send_fee_zatoshis(memo, priority, block);
+    let standard_zatoshis = nozy::estimate_orchard_send_fee_zatoshis(memo, false, block);
+    let inclusion_zatoshis = nozy::estimate_orchard_send_fee_zatoshis(memo, true, block);
     let fee_zec = fee_zatoshis as f64 / 100_000_000.0;
+    let fee_source = if block.uses_node_marginal() {
+        "getstandardfee"
+    } else {
+        "local_schedule"
+    };
 
     Ok(ResponseJson(serde_json::json!({
         "fee_zatoshis": fee_zatoshis,
         "fee_zec": fee_zec,
-        "priority": true,
+        "standard_fee_zatoshis": standard_zatoshis,
+        "inclusion_fee_zatoshis": inclusion_zatoshis,
+        "priority": priority,
+        "inclusion_multiplier": nozy::INCLUSION_MULTIPLIER,
         "marginal_fee_zatoshis": block.marginal_fee(),
         "zip2009_active": block.zip2009_active(),
         "mined_block_height": block.height,
         "expiry_delta_blocks": nozy::PILOT_EXPIRY_DELTA_BLOCKS,
-        "fee_source": "zip317_zip2009",
+        "fee_source": fee_source,
         "estimated_at": chrono::Utc::now().to_rfc3339()
     })))
 }

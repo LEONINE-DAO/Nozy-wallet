@@ -291,7 +291,8 @@ pub async fn lwd_compact_treestate(
             "finalState": ts.orchard_tree,
             "finalRoot": orchard_anchor,
         } },
-        "ironwood": { "commitments": { "finalState": ts.orchard_tree } },
+        "ironwood": { "commitments": { "finalState": ts.ironwood_tree } },
+        "ironwood_tree": ts.ironwood_tree,
     })))
 }
 

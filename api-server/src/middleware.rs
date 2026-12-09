@@ -188,7 +188,10 @@ pub async fn rate_limit_middleware(request: Request, next: Next, limiter: RateLi
 
 /// Paths that stay reachable without an API key (health + LWD companion sync).
 pub fn is_public_unauthenticated_path(path: &str) -> bool {
-    path == "/health" || path.starts_with("/api/lwd/")
+    path == "/health"
+        || path.starts_with("/api/lwd/")
+        // Public name lookup. Does not touch the wallet. A stale extension key must not block Send.
+        || path == "/api/zns/resolve"
 }
 
 pub async fn api_key_auth(

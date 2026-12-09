@@ -84,10 +84,7 @@ impl RpcClient {
             .await
             .map_err(|e| IndexerError::Rpc(format!("{method}: decode: {e}")))?;
         if let Some(err) = parsed.error {
-            return Err(IndexerError::Rpc(format!(
-                "{method}: RPC {} — {}",
-                err.code, err.message
-            )));
+            return Err(classify_rpc_error(method, err.code, &err.message));
         }
         parsed
             .result
@@ -187,6 +184,61 @@ impl RpcClient {
     pub async fn send_raw_transaction(&self, tx_hex: &str) -> IndexerResult<String> {
         self.call("sendrawtransaction", json!([tx_hex])).await
     }
+
+    /// Full transaction bytes from `getrawtransaction` verbosity 1.
+    ///
+    /// `Ok(None)` is JSON-RPC -5 (not in mempool or main chain). `txid` is the
+    /// 64-character hex the node expects, which is the same byte order as
+    /// `TxFilter.hash` after hex encoding. Zeaking tries both orientations.
+    pub async fn get_raw_transaction(&self, txid: &str) -> IndexerResult<Option<FetchedRawTx>> {
+        match self
+            .call::<Value>("getrawtransaction", json!([txid, 1]))
+            .await
+        {
+            Ok(value) => Ok(Some(parse_getrawtransaction(&value)?)),
+            Err(IndexerError::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Bytes and confirming height from a `getrawtransaction` result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchedRawTx {
+    pub data: Vec<u8>,
+    pub height: u64,
+}
+
+pub fn classify_rpc_error(method: &str, code: i64, message: &str) -> IndexerError {
+    if code == -5 {
+        IndexerError::NotFound(format!("{method}: {message}"))
+    } else {
+        IndexerError::Rpc(format!("{method}: RPC {code} — {message}"))
+    }
+}
+
+/// Accept verbosity 0 (a hex string) or verbosity 1 (`hex` plus optional `height`).
+pub fn parse_getrawtransaction(result: &Value) -> IndexerResult<FetchedRawTx> {
+    if let Some(hex_str) = result.as_str() {
+        return decode_raw_tx(hex_str, 0);
+    }
+    let hex_str = result
+        .get("hex")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| IndexerError::Rpc("getrawtransaction: missing hex".into()))?;
+    let height = result.get("height").and_then(|v| v.as_u64()).unwrap_or(0);
+    decode_raw_tx(hex_str, height)
+}
+
+fn decode_raw_tx(hex_str: &str, height: u64) -> IndexerResult<FetchedRawTx> {
+    let data = hex::decode(hex_str.trim())
+        .map_err(|e| IndexerError::Rpc(format!("getrawtransaction hex: {e}")))?;
+    if data.is_empty() {
+        return Err(IndexerError::Rpc(
+            "getrawtransaction: empty transaction".into(),
+        ));
+    }
+    Ok(FetchedRawTx { data, height })
 }
 
 pub fn normalize_rpc_url(url: &str) -> String {
@@ -290,5 +342,30 @@ mod tests {
     fn detect_zakura() {
         assert_eq!(detect_node_kind("/Zakura:1.0.0/"), "Zakura");
         assert_eq!(detect_node_kind("/Zebra:2.0/"), "Zebrad");
+    }
+
+    #[test]
+    fn rpc_minus_five_is_not_found() {
+        let err = classify_rpc_error(
+            "getrawtransaction",
+            -5,
+            "No such mempool or main chain transaction",
+        );
+        assert!(matches!(err, IndexerError::NotFound(_)));
+        let other = classify_rpc_error("getrawtransaction", -1, "boom");
+        assert!(matches!(other, IndexerError::Rpc(_)));
+    }
+
+    #[test]
+    fn parses_verbose_and_plain_raw_tx() {
+        let verbose = json!({"hex": "abcd", "height": 42, "txid": "ignored"});
+        let parsed = parse_getrawtransaction(&verbose).unwrap();
+        assert_eq!(parsed.data, vec![0xab, 0xcd]);
+        assert_eq!(parsed.height, 42);
+
+        let plain = json!("00ff");
+        let parsed = parse_getrawtransaction(&plain).unwrap();
+        assert_eq!(parsed.data, vec![0x00, 0xff]);
+        assert_eq!(parsed.height, 0);
     }
 }

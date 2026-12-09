@@ -38,16 +38,34 @@ CREATE TABLE IF NOT EXISTS orchard_witness (
 /// Thread-safe SQLite store for compact blocks (and witness ingest for spends).
 pub struct LwdCompactStore {
     conn: Mutex<Connection>,
+    path: std::path::PathBuf,
 }
 
 impl LwdCompactStore {
     pub fn open(path: &Path) -> ZeakingResult<Self> {
-        let conn = Connection::open(path).map_err(|e| ZeakingError::Storage(e.to_string()))?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                ZeakingError::Storage(format!(
+                    "create {} for compact cache: {e}",
+                    parent.display()
+                ))
+            })?;
+        }
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+            | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
+            | rusqlite::OpenFlags::SQLITE_OPEN_FULL_MUTEX;
+        let conn = Connection::open_with_flags(path, flags)
+            .map_err(|e| ZeakingError::Storage(format!("sqlite open {}: {e}", path.display())))?;
         conn.execute_batch(SCHEMA)
-            .map_err(|e| ZeakingError::Storage(e.to_string()))?;
+            .map_err(|e| ZeakingError::Storage(format!("sqlite schema {}: {e}", path.display())))?;
         Ok(Self {
             conn: Mutex::new(conn),
+            path: path.to_path_buf(),
         })
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
     }
 
     pub fn put_compact_block(
@@ -80,6 +98,40 @@ impl LwdCompactStore {
             })
             .map_err(|e| ZeakingError::Storage(e.to_string()))?;
         Ok(v.map(|h| h as u64))
+    }
+
+    /// First height in `start..=end` that is not stored, if any.
+    pub fn first_missing_height(&self, start: u64, end: u64) -> ZeakingResult<Option<u64>> {
+        if start > end {
+            return Ok(None);
+        }
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| ZeakingError::Storage(e.to_string()))?;
+        let has_start: Option<i64> = conn
+            .query_row(
+                "SELECT height FROM compact_blocks WHERE height = ?1",
+                params![start as i64],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ZeakingError::Storage(e.to_string()))?;
+        if has_start.is_none() {
+            return Ok(Some(start));
+        }
+        let gap: Option<i64> = conn
+            .query_row(
+                "SELECT a.height + 1 FROM compact_blocks a
+                 LEFT JOIN compact_blocks b ON b.height = a.height + 1
+                 WHERE a.height >= ?1 AND a.height < ?2 AND b.height IS NULL
+                 ORDER BY a.height LIMIT 1",
+                params![start as i64, end as i64],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| ZeakingError::Storage(e.to_string()))?;
+        Ok(gap.map(|h| h as u64).filter(|h| *h <= end))
     }
 
     pub fn min_compact_height(&self) -> ZeakingResult<Option<u64>> {

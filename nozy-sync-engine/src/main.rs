@@ -10,7 +10,9 @@ use tracing::info;
 
 use nozy_sync_engine::banner::print_startup_banner;
 use nozy_sync_engine::config::IndexerConfig;
+use nozy_sync_engine::health::run_health;
 use nozy_sync_engine::ingest::{bootstrap, run_ingest_loop};
+use nozy_sync_engine::limits::RangeGuard;
 use nozy_sync_engine::rpc::RpcClient;
 use nozy_sync_engine::serve::ServeState;
 use nozy_sync_engine::store::IndexerStore;
@@ -47,6 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let node = Arc::new(RwLock::new(handle.node.clone()));
     let rpc_serve = Arc::new(RpcClient::new(&rpc_url)?);
+    let range_guard = Arc::new(RangeGuard::new(cfg.max_block_range, cfg.range_rpm));
     let serve = ServeState {
         store: Arc::clone(&store),
         rpc: rpc_serve,
@@ -54,6 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         node_kind: handle.node_kind,
         vendor: "NozyWallet/nozy-sync-engine".into(),
         version: env!("CARGO_PKG_VERSION").into(),
+        range_guard,
     };
 
     let poll_ms = cfg.poll_ms;
@@ -76,9 +80,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    if let Some(health_addr) = cfg.health_addr()? {
+        let health = serve.clone();
+        tokio::spawn(async move {
+            if let Err(e) = run_health(health_addr, health).await {
+                tracing::error!(%e, "health server stopped");
+            }
+        });
+    }
+
     info!(
-        "CompactTxStreamer listening on {} (point LIGHTWALLETD_GRPC here)",
-        cfg.bind
+        bind = %cfg.bind,
+        max_block_range = cfg.max_block_range,
+        range_rpm = cfg.range_rpm,
+        "CompactTxStreamer listening (point LIGHTWALLETD_GRPC here)"
     );
     tonic::transport::Server::builder()
         .add_service(serve.into_service())
