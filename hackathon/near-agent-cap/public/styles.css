@@ -52,6 +52,55 @@ body {
   letter-spacing: -0.03em;
 }
 
+.agent-card {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #102018;
+}
+
+.agent-mark {
+  width: 28px;
+  height: 28px;
+  color: #8fd0ae;
+}
+
+.agent-copy strong {
+  display: block;
+  font-size: 14px;
+  letter-spacing: -0.02em;
+}
+
+.agent-copy p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.agent-status::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #6d8578;
+  vertical-align: 1px;
+}
+
+.agent-card[data-state="checking"] .agent-status::before { background: #8fb4d6; }
+.agent-card[data-state="waiting"] .agent-status::before { background: #d7b15a; }
+.agent-card[data-state="allowed"] .agent-status::before { background: #6dcea0; }
+.agent-card[data-state="refused"] .agent-status::before { background: #e07a68; }
+
+.agent-tee[data-tee="verified"] { color: #8fd0ae; }
+.agent-tee[data-tee="unverified"] { color: #e07a68; }
+
 .rail button {
   text-align: left;
   background: transparent;
@@ -277,9 +326,48 @@ h1 {
 
 .privacy li + li { margin-top: 6px; }
 
-.tee { margin-top: 14px; }
-.tee .facts { margin-top: 8px; }
-#tee-status { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+.tee {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #07110d;
+}
+
+.tee[data-tee="verified"] { border-color: #2f6b45; }
+.tee[data-tee="unverified"] { border-color: #8a4034; }
+
+#tee-status {
+  margin: 4px 0 0;
+  font-size: 18px;
+  letter-spacing: 0.08em;
+}
+
+.checklist {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.checklist li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 14px;
+}
+
+.checklist .mark { font-size: 13px; }
+.checklist .pass .mark { color: #8fd0ae; }
+.checklist .fail .mark { color: #e07a68; }
+
+.checklist li span:last-child span {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
 
 .shield-bar {
   display: flex;
@@ -395,6 +483,7 @@ button.copy:disabled, #shield-button:disabled { opacity: 0.45; cursor: default; 
 }
 
 .result.allowed { border-color: #2f6b45; }
+.result.waiting { border-color: #d7b15a; }
 .result.refused { border-color: #8a4034; }
 .result.draft { border-color: #3d5c86; }
 
@@ -425,12 +514,73 @@ button.copy:disabled, #shield-button:disabled { opacity: 0.45; cursor: default; 
 .facts dt { color: #8ea398; }
 .facts dd { margin: 0; text-align: right; word-break: break-all; }
 
-.confirm {
+.ledger {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ledger li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  font-size: 14px;
+}
+
+.ledger-n { color: var(--muted); }
+.ledger-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ledger .pass .ledger-mark { color: #8fd0ae; }
+.ledger .fail .ledger-mark { color: #e07a68; }
+.ledger .wait .ledger-mark { color: #d7b15a; }
+
+.confirm-card {
   margin-top: 16px;
+  padding: 14px;
+  border: 1px solid #d7b15a;
+  border-radius: 14px;
+  background: rgba(215, 177, 90, 0.08);
+}
+
+.confirm-card .facts {
+  margin-top: 12px;
+}
+
+.confirm-card .facts div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  justify-content: start;
+  gap: 12px;
+}
+
+.confirm-card .facts dd {
+  text-align: left;
+  word-break: normal;
+}
+
+.confirm-actions {
   display: flex;
   gap: 8px;
-  align-items: center;
+  margin-top: 12px;
 }
+
+button.ghost {
+  background: transparent;
+  color: #d7e2dc;
+  border: 1px solid var(--line);
+}
+
+button.ghost:hover { background: rgba(255, 255, 255, 0.04); }
+
+.confirm-card .quiet { margin-top: 10px; }
 
 summary {
   margin-top: 14px;
@@ -468,6 +618,7 @@ pre {
     border-bottom: 1px solid var(--line);
   }
   .brand { display: none; }
+  .agent-card { flex: none; min-width: 210px; margin: 0; }
   .rail button { flex: none; }
   .stage { padding: 22px 16px 40px; }
   .wallets, .status, .work { grid-template-columns: 1fr; }

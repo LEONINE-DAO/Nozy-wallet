@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { companionHeaders, invoiceView, loadCompanionKey, unlockView } from "../src/companion.mjs";
+import { companionHeaders, invoiceView, loadCompanionKey, openApiInvoice, releaseApiRequest, unlockView } from "../src/companion.mjs";
 
 test("unlock hides the seed preview the companion returns", () => {
   const view = unlockView(200, "word one two three ... last");
@@ -32,6 +32,41 @@ test("a confirmed invoice is the only release", () => {
   });
   assert.equal(view.invoice.release, true);
   assert.equal(view.invoice.confirmed_txid, "abc");
+});
+
+test("an api invoice stays closed until the orchard note is confirmed", () => {
+  const opened = openApiInvoice(
+    {
+      ok: true,
+      invoice: {
+        invoice_id: "inv_api",
+        amount_zec: "0.01",
+        payment_address: "u1orchard",
+        agent_may_sign: false,
+      },
+    },
+    "api-1",
+  );
+  assert.equal(opened.payerAccount, false);
+  assert.equal(opened.pool, "orchard");
+  assert.equal(opened.released, false);
+  assert.equal(opened.result, null);
+  assert.equal(opened.invoice.payer, "any Orchard wallet");
+
+  const waiting = releaseApiRequest(
+    invoiceView(200, { invoice_id: "inv_api", status: "open", payment_address: "u1orchard" }),
+    "api-1",
+  );
+  assert.equal(waiting.released, false);
+  assert.equal(waiting.result, null);
+
+  const paid = releaseApiRequest(
+    invoiceView(200, { invoice_id: "inv_api", status: "confirmed", confirmed_txid: "abc" }),
+    "api-1",
+  );
+  assert.equal(paid.released, true);
+  assert.equal(paid.result.requestId, "api-1");
+  assert.equal(paid.result.invoiceId, "inv_api");
 });
 
 test("a missing invoice is not marked paid", () => {

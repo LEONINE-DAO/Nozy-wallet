@@ -2,7 +2,8 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createDeskWallet, deskSnapshot, draftInvoice, invoiceStatus, unlockWallet } from "./companion.mjs";
+import { randomUUID } from "node:crypto";
+import { createDeskWallet, deskSnapshot, draftInvoice, invoiceStatus, openApiInvoice, releaseApiRequest, unlockWallet } from "./companion.mjs";
 import { ask } from "./near-agent.mjs";
 import { shieldStatus, startShield, walletSetup } from "./setup.mjs";
 import { fetchGatewayAttestation } from "./tee.mjs";
@@ -48,12 +49,16 @@ function send(res, status, body, type) {
   res.end(body);
 }
 
+const apiRequests = new Map();
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
 
   const invoiceMatch = url.pathname.match(/^\/api\/invoices\/([A-Za-z0-9_-]+)$/);
   if (req.method === "GET" && invoiceMatch) {
-    send(res, 200, JSON.stringify(await invoiceStatus(invoiceMatch[1])), "application/json");
+    const id = invoiceMatch[1];
+    const view = await invoiceStatus(id);
+    send(res, 200, JSON.stringify(releaseApiRequest(view, apiRequests.get(id))), "application/json");
     return;
   }
 
@@ -122,6 +127,20 @@ const server = http.createServer(async (req, res) => {
         JSON.stringify(await draftInvoice({ amount: decision.amount, memo: decision.memo, password })),
         "application/json",
       );
+      return;
+    }
+    if (decision.handoff === "api-request") {
+      const requestId = `api-${randomUUID()}`;
+      const drafted = await draftInvoice({
+        amount: decision.amount,
+        memo: `api request ${requestId}`,
+        password,
+      });
+      const opened = openApiInvoice(drafted, requestId);
+      if (opened.ok && opened.invoice?.invoice_id) {
+        apiRequests.set(opened.invoice.invoice_id, requestId);
+      }
+      send(res, 200, JSON.stringify(opened), "application/json");
       return;
     }
     send(res, 200, JSON.stringify(decision), "application/json");

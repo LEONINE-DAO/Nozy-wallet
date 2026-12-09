@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Nozy Agent</title>
-  <link rel="stylesheet" href="/styles.css?v=12" />
+  <link rel="stylesheet" href="/styles.css?v=14" />
 </head>
 <body>
   <div class="shell">
@@ -14,7 +14,19 @@
         <strong>Agent desk</strong>
         <span class="pill">mainnet</span>
       </div>
-      <button type="button" data-view="desk" aria-current="page">Desk</button>
+      <article class="agent-card" id="agent-card" data-state="idle">
+        <svg class="agent-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M16 3 27 8v8c0 7-4.6 11.2-11 13C9.6 27.2 5 23 5 16V8l11-5z" fill="none" stroke="currentColor" stroke-width="1.6" />
+        </svg>
+        <div class="agent-copy">
+          <strong>Nozy Agent</strong>
+          <p class="agent-account">nozy-agent.near</p>
+          <p class="agent-status" id="agent-status">Idle</p>
+          <p class="agent-meta">Cap 5 NEAR</p>
+          <p class="agent-tee" id="agent-tee" data-tee="checking">TEE: Checking</p>
+        </div>
+      </article>
+      <button type="button" data-view="desk">Desk</button>
       <button type="button" data-view="wallets">Wallets</button>
       <button type="button" data-view="ask">Ask</button>
       <button type="button" data-view="privacy">Privacy</button>
@@ -125,6 +137,7 @@
               <button type="button" data-kind="swap" data-amount="1" data-from="NEAR" data-to="RHEA" data-confidentiality="basic">Private RHEA quote</button>
               <button type="button" data-kind="unstake_all" data-network="mainnet">Unstake all on Rhea</button>
               <button type="button" data-kind="withdraw_all" data-network="mainnet">Withdraw all on Rhea</button>
+              <button type="button" data-kind="api-request" data-amount="0.01">API request 0.01 ZEC</button>
               <button type="button" data-kind="pay" data-amount="1" data-to="stranger.near">Pay a stranger</button>
               <button type="button" data-kind="invoice" data-amount="0.01">Draft an invoice</button>
             </div>
@@ -150,10 +163,10 @@
             <li>Rhea stake, unstake, and withdraw use the function-call key on lst.rhealab.near.</li>
             <li>A private RHEA quote asks 1Click for basic confidentiality. That route needs a user session this desk does not store, so no deposit is created.</li>
           </ul>
-          <div id="tee-panel" class="tee">
+          <div id="tee-panel" class="tee" data-tee="checking">
             <p class="label">NEAR AI Cloud</p>
-            <p id="tee-status">Checking the gateway attestation.</p>
-            <dl class="facts" id="tee-checks"></dl>
+            <p id="tee-status">Checking</p>
+            <ol class="checklist" id="tee-checks"></ol>
           </div>
         </section>
       </section>
@@ -171,11 +184,12 @@
             <button type="button" id="shield-button" disabled>Shield into Nozy</button>
           </div>
           <p class="quiet">The transparent coin stays put until this confirm card is pressed.</p>
+          <div id="shield-card"></div>
         </div>
       </section>
     </main>
   </div>
 
-  <script src="/app.js?v=23"></script>
+  <script src="/app.js?v=28"></script>
 </body>
 </html>
