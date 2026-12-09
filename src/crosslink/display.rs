@@ -319,9 +319,7 @@ pub fn display_bond(pk: &str, info: &Value) {
     print_feature_net_banner();
     println!("Bond lookup (getbondinfo)");
     println!("  positions pk: {}", pk);
-    println!(
-        "  (Nozy byte-reversed pk for getbondinfo — same rule as crosslinkUtilities/bondinfo.sh)"
-    );
+    println!("  (v20 getbondinfo takes this pk as positions returned it)");
     println!();
     println!("{}", serde_json::to_string_pretty(info).unwrap_or_default());
 }

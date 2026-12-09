@@ -78,6 +78,8 @@ pub mod notes_vault;
 #[cfg(feature = "native")]
 pub mod nu6_1_check;
 #[cfg(feature = "native")]
+pub mod nu8;
+#[cfg(feature = "native")]
 pub mod nym_dvpn_sync;
 #[cfg(feature = "native")]
 pub mod nym_mixnet_broadcast;
@@ -95,6 +97,8 @@ pub mod orchard_tx;
 pub mod orchard_witness;
 #[cfg(feature = "native")]
 pub mod paths;
+#[cfg(any(feature = "native", feature = "signer"))]
+pub mod pczt_airgap;
 #[cfg(feature = "native")]
 pub mod pilot_metrics;
 #[cfg(feature = "native")]
@@ -108,7 +112,7 @@ pub mod proving;
 pub mod received_memo;
 #[cfg(feature = "native")]
 pub mod rpc_test;
-#[cfg(feature = "native")]
+#[cfg(any(feature = "native", feature = "signer"))]
 pub mod sapling_keys;
 #[cfg(feature = "native")]
 pub mod sapling_scan;
@@ -141,6 +145,8 @@ pub mod transaction_builder;
 pub mod transaction_history;
 #[cfg(feature = "native")]
 pub mod transaction_tracker;
+#[cfg(feature = "native")]
+pub mod transparent_to_shielded;
 #[cfg(feature = "native")]
 pub mod tx_lifecycle;
 #[cfg(feature = "native")]
@@ -345,6 +351,8 @@ pub use transaction_history::{
     transaction_view_to_history_json, SentTransactionRecord, TransactionStatus, TransactionType,
     TransactionView,
 };
+#[cfg(feature = "native")]
+pub use transparent_to_shielded::shield_testnet_transparent_balance;
 #[cfg(feature = "native")]
 pub use tx_lifecycle::{expire_stale_pending_transactions, speed_up_transaction};
 #[cfg(feature = "native")]

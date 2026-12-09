@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Feature-net calendar for cache `crosslink_featurenet_20260929_staking3d` (monolith v15).
+/// Feature-net calendar. v20 stores this chain in `crosslink_featurenet_20261001`.
 /// A new Staking Day starts every 10,368 PoW blocks and stays open for 3,456 (3-day window).
 pub const SEASON1_STAKING_CYCLE_BLOCKS: u32 = 10_368;
 pub const SEASON1_STAKING_WINDOW_BLOCKS: u32 = 3_456;

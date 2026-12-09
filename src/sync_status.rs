@@ -20,6 +20,22 @@ pub fn resolve_lightwalletd_url() -> String {
     std::env::var("LIGHTWALLETD_GRPC").unwrap_or_else(|_| "http://127.0.0.1:9067".to_string())
 }
 
+/// Compact-sync URL for a wallet network. An explicit `LIGHTWALLETD_GRPC` wins.
+/// A testnet wallet with no override syncs the NU8 testnet fork.
+pub fn resolve_lightwalletd_url_for_network(network: &str) -> String {
+    lightwalletd_url_for(std::env::var("LIGHTWALLETD_GRPC").ok().as_deref(), network)
+}
+
+pub fn lightwalletd_url_for(explicit: Option<&str>, network: &str) -> String {
+    if let Some(url) = explicit.map(str::trim).filter(|url| !url.is_empty()) {
+        return url.to_string();
+    }
+    if network.eq_ignore_ascii_case("testnet") {
+        return crate::nu8::NU8_TESTNET_FORK_LWD.to_string();
+    }
+    "http://127.0.0.1:9067".to_string()
+}
+
 /// lightwalletd is optional for RPC-only sync; do not block status on a dead gRPC port.
 const LWD_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -28,7 +44,7 @@ pub async fn gather_sync_status(
     config: &WalletConfig,
 ) -> SyncStatusSnapshot {
     let zebra_tip = zebra_client.get_block_count().await.ok();
-    let lightwalletd_url = resolve_lightwalletd_url();
+    let lightwalletd_url = resolve_lightwalletd_url_for_network(&config.network);
 
     let (lwd_tip, lwd_error) = match tokio::time::timeout(
         LWD_CONNECT_TIMEOUT,
@@ -156,4 +172,29 @@ pub fn print_sync_status(snapshot: &SyncStatusSnapshot) {
     println!(
         "   ℹ️  Sync is node-tip-relative; a catching-up node is OK for scan/compact download."
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn testnet_compact_sync_uses_the_nu8_fork_unless_overridden() {
+        assert_eq!(
+            lightwalletd_url_for(None, "testnet"),
+            crate::nu8::NU8_TESTNET_FORK_LWD
+        );
+        assert_eq!(
+            lightwalletd_url_for(Some("http://127.0.0.1:9067"), "testnet"),
+            "http://127.0.0.1:9067"
+        );
+        assert_eq!(
+            lightwalletd_url_for(Some("  "), "testnet"),
+            crate::nu8::NU8_TESTNET_FORK_LWD
+        );
+        assert_eq!(
+            lightwalletd_url_for(None, "mainnet"),
+            "http://127.0.0.1:9067"
+        );
+    }
 }

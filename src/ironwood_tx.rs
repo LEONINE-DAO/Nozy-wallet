@@ -8,6 +8,7 @@ use crate::ironwood_tree_codec::{
 };
 use crate::ironwood_witness::ironwood_merkle_path_from_witness;
 use crate::notes::{NoteScanner, SpendableNote};
+use crate::nu8::Nu8AwareTestNetwork;
 use crate::orchard_tx::OrchardBuiltSpend;
 use crate::orchard_witness::{
     advance_witness_with_cmxs, merkle_hash_from_cmx_bytes, witness_root_matches_anchor,
@@ -26,7 +27,7 @@ use pczt::roles::{
 use zcash_address::unified::{Container, Encoding};
 use zcash_primitives::transaction::builder::{BuildConfig, Builder};
 use zcash_primitives::transaction::fees::{transparent::InputSize, FeeRule};
-use zcash_protocol::consensus::{BlockHeight, NetworkType, Parameters, TestNetwork};
+use zcash_protocol::consensus::{BlockHeight, NetworkType, Parameters};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
@@ -257,6 +258,7 @@ async fn build_single_ironwood_spend_inner(
     let (network_type, recipient_decoded) =
         zcash_address::unified::Address::decode(&recipient_address)
             .map_err(|e| NozyError::InvalidOperation(format!("Invalid recipient address: {e}")))?;
+    crate::nu8::prepare_nu8_for(network_type).await;
 
     let spend_note =
         select_single_ironwood_spend_note(spendable_notes, amount_zatoshis, fee_zatoshis)?;
@@ -375,7 +377,9 @@ async fn build_single_ironwood_spend_inner(
 
         let pczt = match network_type {
             NetworkType::Main => build_pczt_for_network!(IronwoodAwareMainNetwork)?,
-            NetworkType::Test | NetworkType::Regtest => build_pczt_for_network!(TestNetwork)?,
+            NetworkType::Test | NetworkType::Regtest => {
+                build_pczt_for_network!(Nu8AwareTestNetwork)?
+            }
         };
 
         let proving_key =

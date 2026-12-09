@@ -649,6 +649,55 @@ Add the node to trusted_zebra_urls for operator infrastructure, or enable Tor."
         &self.url
     }
 
+    /// Confirmed transparent UTXOs for one address.
+    pub async fn get_transparent_utxos(&self, address: &str) -> NozyResult<Vec<TransparentUtxo>> {
+        let rows: Vec<serde_json::Value> = self
+            .call_rpc(
+                "getaddressutxos",
+                serde_json::json!([{ "addresses": [address] }]),
+            )
+            .await?;
+        let mut utxos = Vec::new();
+        for row in rows {
+            let txid = row
+                .get("txid")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let output_index = row.get("outputIndex").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let value_zatoshis = row.get("satoshis").and_then(|v| v.as_u64()).unwrap_or(0);
+            let height = row.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            if txid.is_empty() || value_zatoshis == 0 || height == 0 {
+                continue;
+            }
+            utxos.push(TransparentUtxo {
+                txid,
+                output_index,
+                value_zatoshis,
+                height,
+            });
+        }
+        Ok(utxos)
+    }
+
+    /// Confirmed transparent balance for one address, in zatoshis.
+    ///
+    /// Uses `getaddressbalance`. The shielded note scan does not see these coins.
+    pub async fn get_transparent_balance_zatoshis(&self, address: &str) -> NozyResult<u64> {
+        #[derive(Deserialize)]
+        struct AddressBalance {
+            balance: u64,
+        }
+
+        let result: AddressBalance = self
+            .call_rpc(
+                "getaddressbalance",
+                serde_json::json!([{ "addresses": [address] }]),
+            )
+            .await?;
+        Ok(result.balance)
+    }
+
     /// Generic JSON-RPC call (Crosslink TFL / staking methods, experimental node RPCs).
     pub async fn call_rpc<T>(&self, method: &str, params: Value) -> NozyResult<T>
     where
@@ -763,6 +812,30 @@ Add the node to trusted_zebra_urls for operator infrastructure, or enable Tor."
             NozyError::InvalidOperation("No transaction hash in response".to_string())
         })?;
         Ok(txid)
+    }
+
+    /// Submit a raw transaction to this node's `sendrawtransaction`.
+    ///
+    /// Skips the Nym mixnet helper. Used when the spend is already a public
+    /// transparent coin and the configured node is the chain under test.
+    pub async fn broadcast_raw_to_node(&self, raw_transaction: &[u8]) -> NozyResult<String> {
+        let raw_tx = hex::encode(raw_transaction);
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "sendrawtransaction",
+            "params": [raw_tx],
+            "id": 1
+        });
+        let response: ZebraResponse<String> = self.make_request(request).await?;
+        if let Some(error) = response.error {
+            return Err(NozyError::InvalidOperation(format!(
+                "Zebra RPC error: {} (code: {})",
+                error.message, error.code
+            )));
+        }
+        response.result.ok_or_else(|| {
+            NozyError::InvalidOperation("No transaction hash in response".to_string())
+        })
     }
 
     pub async fn get_mempool_info(&self) -> NozyResult<HashMap<String, Value>> {
@@ -1524,6 +1597,15 @@ pub struct TransactionInfo {
     pub block_hash: Option<String>,
     pub confirmations: u32,
     pub in_mempool: bool,
+}
+
+/// One confirmed transparent coin returned by `getaddressutxos`.
+#[derive(Debug, Clone)]
+pub struct TransparentUtxo {
+    pub txid: String,
+    pub output_index: u32,
+    pub value_zatoshis: u64,
+    pub height: u32,
 }
 
 #[derive(Debug, Clone)]

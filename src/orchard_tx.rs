@@ -1,6 +1,8 @@
 use crate::error::{NozyError, NozyResult};
 use crate::fee_policy::{pilot_expiry_height, PILOT_EXPIRY_MAX_REBUILD_ATTEMPTS};
+use crate::ironwood::IronwoodAwareMainNetwork;
 use crate::notes::{NoteScanner, SpendableNote};
+use crate::nu8::Nu8AwareTestNetwork;
 use crate::orchard_tree_codec::{
     orchard_incremental_witness_from_bytes, OrchardIncrementalWitness,
 };
@@ -31,7 +33,7 @@ use zcash_address::unified::{Container, Encoding};
 use zcash_primitives::transaction::sighash::{signature_hash, SignableInput};
 use zcash_primitives::transaction::txid::TxIdDigester;
 use zcash_primitives::transaction::{Authorized, TransactionData, TxVersion, Unauthorized};
-use zcash_protocol::consensus::{BlockHeight, BranchId, NetworkType, MAIN_NETWORK, TEST_NETWORK};
+use zcash_protocol::consensus::{BlockHeight, BranchId, NetworkType};
 use zcash_protocol::value::ZatBalance;
 
 static ORCHARD_PROVING_KEY: OnceLock<Arc<ProvingKey>> = OnceLock::new();
@@ -441,12 +443,12 @@ impl OrchardTransactionBuilder {
             let expiry_height_u32 = pilot_expiry_height(expiry_tip, expiry_delta_blocks);
             let expiry_height = BlockHeight::from_u32(expiry_height_u32);
 
+            crate::nu8::prepare_nu8_for(network_type).await;
+            let branch_height = BlockHeight::from_u32(tx_build_height);
             let branch_id = match network_type {
-                NetworkType::Main => {
-                    BranchId::for_height(&MAIN_NETWORK, BlockHeight::from_u32(tx_build_height))
-                }
+                NetworkType::Main => BranchId::for_height(&IronwoodAwareMainNetwork, branch_height),
                 NetworkType::Test | NetworkType::Regtest => {
-                    BranchId::for_height(&TEST_NETWORK, BlockHeight::from_u32(tx_build_height))
+                    BranchId::for_height(&Nu8AwareTestNetwork, branch_height)
                 }
             };
 

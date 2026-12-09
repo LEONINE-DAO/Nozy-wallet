@@ -33,6 +33,7 @@ use crate::consensus::{BlockHeight, NetworkType, NetworkUpgrade, Parameters};
 ///         nu6_3: Some(BlockHeight::from_u32(1)),
 ///         #[cfg(zcash_unstable = "nu7")]
 ///         nu7: Some(BlockHeight::from_u32(1)),
+///         nu8: Some(BlockHeight::from_u32(1)),
 ///     };
 ///     ```
 ///
@@ -50,6 +51,8 @@ pub struct LocalNetwork {
     pub nu6_3: Option<BlockHeight>,
     #[cfg(zcash_unstable = "nu7")]
     pub nu7: Option<BlockHeight>,
+    /// NU8 activation height, or `None` when NU8 is not active on this network.
+    pub nu8: Option<BlockHeight>,
 }
 
 /// Parameters implementation for `LocalNetwork`
@@ -72,6 +75,7 @@ impl Parameters for LocalNetwork {
             NetworkUpgrade::Nu6_3 => self.nu6_3,
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => self.nu7,
+            NetworkUpgrade::Nu8 => self.nu8,
         }
     }
 }
@@ -112,6 +116,7 @@ mod tests {
             nu6_3: Some(expected_nu6_3),
             #[cfg(zcash_unstable = "nu7")]
             nu7: Some(expected_nu7),
+            nu8: None,
         };
 
         assert!(regtest.is_nu_active(NetworkUpgrade::Overwinter, expected_overwinter));
@@ -157,6 +162,7 @@ mod tests {
             nu6_3: Some(expected_nu6_3),
             #[cfg(zcash_unstable = "nu7")]
             nu7: Some(expected_nu7),
+            nu8: None,
         };
 
         assert_eq!(
@@ -234,6 +240,7 @@ mod tests {
             nu6_3: Some(expected_nu6_3),
             #[cfg(zcash_unstable = "nu7")]
             nu7: Some(expected_nu7),
+            nu8: None,
         };
 
         assert_eq!(regtest.coin_type(), constants::regtest::COIN_TYPE);

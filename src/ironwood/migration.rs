@@ -13,6 +13,7 @@ use super::network_privacy::{selected_amount_timing_algorithm, AmountTimingAlgor
 use crate::error::{NozyError, NozyResult};
 use crate::notes::{load_wallet_notes, SerializableOrchardNote, SpendableNote};
 use crate::notes_vault::{decrypt_schedule_file_content, encrypt_schedule_json};
+use crate::nu8::Nu8AwareTestNetwork;
 use crate::orchard_tx::OrchardWitnessProvider;
 use crate::paths::get_wallet_data_dir;
 use crate::shielded_pool::ShieldedPool;
@@ -28,7 +29,7 @@ use std::fs;
 use std::path::PathBuf;
 use zcash_primitives::transaction::builder::{BuildConfig, Builder};
 use zcash_primitives::transaction::fees::{transparent::InputSize, FeeRule};
-use zcash_protocol::consensus::{BlockHeight, NetworkType, Parameters, TestNetwork};
+use zcash_protocol::consensus::{BlockHeight, NetworkType, Parameters};
 
 use super::IronwoodAwareMainNetwork;
 use zcash_protocol::memo::MemoBytes;
@@ -1416,6 +1417,7 @@ async fn build_migration_transaction_for_transfer(
     spendable_notes: &[SpendableNote],
     fee_zatoshis: u64,
 ) -> NozyResult<PreparedMigrationTransaction> {
+    crate::nu8::prepare_nu8_for(network).await;
     let selection = select_migration_spend(spendable_notes, transfer.value_zat, fee_zatoshis)
         .map_err(|_| {
             NozyError::InvalidOperation(
@@ -1495,7 +1497,7 @@ async fn build_migration_transaction_for_transfer(
 
     let pczt = match network {
         NetworkType::Main => build_pczt_for_network!(IronwoodAwareMainNetwork)?,
-        NetworkType::Test | NetworkType::Regtest => build_pczt_for_network!(TestNetwork)?,
+        NetworkType::Test | NetworkType::Regtest => build_pczt_for_network!(Nu8AwareTestNetwork)?,
     };
 
     let proving_key =
@@ -2140,6 +2142,7 @@ async fn build_orchard_split_transaction(
     output_values_zat: &[u64],
     fee_zatoshis: u64,
 ) -> NozyResult<(String, String)> {
+    crate::nu8::prepare_nu8_for(network).await;
     if output_values_zat.is_empty() {
         return Err(NozyError::InvalidOperation(
             "Split transaction requires at least one Orchard output.".to_string(),
@@ -2215,7 +2218,7 @@ async fn build_orchard_split_transaction(
 
     let pczt = match network {
         NetworkType::Main => build_split_pczt!(IronwoodAwareMainNetwork),
-        NetworkType::Test | NetworkType::Regtest => build_split_pczt!(TestNetwork),
+        NetworkType::Test | NetworkType::Regtest => build_split_pczt!(Nu8AwareTestNetwork),
     };
 
     let proving_key =

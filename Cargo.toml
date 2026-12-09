@@ -172,6 +172,8 @@ native = [
     # Re-enable multicore for native parallel proving performance
     "orchard/multicore",
     "zcash_primitives/multicore",
+    "zcash_primitives/transparent-inputs",
+    "zcash_transparent/transparent-inputs",
 ]
 
 # WASM feature: enables browser-compatible randomness
@@ -179,6 +181,15 @@ wasm = ["getrandom/js"]
 
 # Secret Network support
 secret-network = ["dep:cosmrs", "dep:tendermint"]
+
+# Air-gapped Orchard signer (phone). PCZT sign + viewing-key export only.
+# Must not enable zeaking, tonic, or reqwest — see nozy-signer/.
+signer = [
+    "dep:zcash_keys",
+    "dep:sapling",
+    "dep:pczt",
+    "dep:ur",
+]
 
 [workspace]
 members = ["zeaking", "api-server", "zeaking-ffi", "nozy-ffi", "nozy-sync-engine"]
@@ -189,8 +200,12 @@ exclude = [
     "tools/nym-smolmix-broadcast-spike",
     "tools/lwd-mixnet-proxy",
     "tools/nozy-vote",
+    # Own workspace so `nozy` is not feature-unified with `native` (lightwalletd).
+    "nozy-signer",
     # OrchardZSA / QEDIT pins — must not unify with Ironwood orchard 0.15
     "nozy-zsa",
+    # Original town game. Own workspace, not part of the wallet build.
+    "docs/Era bot",
 ]
 resolver = "2"
 

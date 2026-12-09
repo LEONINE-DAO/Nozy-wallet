@@ -498,6 +498,9 @@ impl Parameters for MainNetwork {
             // so spends after height 3_543_405 were stamped NU6.3.
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => Some(BlockHeight(3_543_405)),
+            // NU8 branch id is assigned. The activation height is learned at
+            // runtime from lightwalletd; it is not pinned here.
+            NetworkUpgrade::Nu8 => None,
         }
     }
 }
@@ -531,6 +534,7 @@ impl Parameters for TestNetwork {
             NetworkUpgrade::Nu6_3 => Some(BlockHeight(4_134_000)),
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => None,
+            NetworkUpgrade::Nu8 => None,
         }
     }
 }
@@ -612,6 +616,11 @@ pub enum NetworkUpgrade {
     /// [Nu7 (proposed)]: https://z.cash/upgrade/nu7/
     #[cfg(zcash_unstable = "nu7")]
     Nu7,
+    /// The NU8 network upgrade.
+    ///
+    /// No activation height is set on mainnet or the public testnet. Wallets
+    /// learn that height from lightwalletd `GetLightdInfo`.
+    Nu8,
 }
 
 #[cfg(feature = "std")]
@@ -632,6 +641,7 @@ impl fmt::Display for NetworkUpgrade {
             NetworkUpgrade::Nu6_3 => write!(f, "Nu6.3"),
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => write!(f, "Nu7"),
+            NetworkUpgrade::Nu8 => write!(f, "Nu8"),
         }
     }
 }
@@ -651,6 +661,7 @@ impl NetworkUpgrade {
             NetworkUpgrade::Nu6_3 => BranchId::Nu6_3,
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => BranchId::Nu7,
+            NetworkUpgrade::Nu8 => BranchId::Nu8,
         }
     }
 }
@@ -672,6 +683,7 @@ const UPGRADES_IN_ORDER: &[NetworkUpgrade] = &[
     NetworkUpgrade::Nu6_3,
     #[cfg(zcash_unstable = "nu7")]
     NetworkUpgrade::Nu7,
+    NetworkUpgrade::Nu8,
 ];
 
 /// The "grace period" defined in [ZIP 212].
@@ -728,6 +740,8 @@ pub enum BranchId {
     /// The consensus rules to be deployed by [`NetworkUpgrade::Nu7`].
     #[cfg(zcash_unstable = "nu7")]
     Nu7,
+    /// Consensus branch id `0x42E13092`. No public activation height is pinned.
+    Nu8,
 }
 
 #[cfg(feature = "std")]
@@ -751,6 +765,7 @@ impl TryFrom<u32> for BranchId {
             0x37a5_165b => Ok(BranchId::Nu6_3),
             #[cfg(zcash_unstable = "nu7")]
             0x7719_0ad9 => Ok(BranchId::Nu7),
+            0x42e1_3092 => Ok(BranchId::Nu8),
             _ => Err("Unknown consensus branch ID"),
         }
     }
@@ -772,6 +787,7 @@ impl From<BranchId> for u32 {
             BranchId::Nu6_3 => 0x37a5_165b,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => 0x7719_0ad9,
+            BranchId::Nu8 => 0x42e1_3092,
         }
     }
 }
@@ -859,6 +875,9 @@ impl BranchId {
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => params
                 .activation_height(NetworkUpgrade::Nu7)
+                .map(|lower| (lower, params.activation_height(NetworkUpgrade::Nu8))),
+            BranchId::Nu8 => params
+                .activation_height(NetworkUpgrade::Nu8)
                 .map(|lower| (lower, None)),
         }
     }
@@ -876,6 +895,7 @@ impl BranchId {
             BranchId::Nu6_3 => true,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => false,
+            BranchId::Nu8 => false,
         }
     }
 
@@ -888,6 +908,7 @@ impl BranchId {
             BranchId::Nu6_3 => true,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => true,
+            BranchId::Nu8 => true,
         }
     }
 
@@ -900,6 +921,7 @@ impl BranchId {
             BranchId::Nu6_3 => true,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => true,
+            BranchId::Nu8 => true,
         }
     }
 
@@ -915,6 +937,7 @@ impl BranchId {
             Nu6_3 => Some(OrchardProtocolRevision::V3),
             #[cfg(zcash_unstable = "nu7")]
             Nu7 => Some(OrchardProtocolRevision::V3),
+            Nu8 => Some(OrchardProtocolRevision::V3),
         }
     }
 }
@@ -964,6 +987,7 @@ pub mod testing {
             BranchId::Nu6_3,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7,
+            BranchId::Nu8,
         ])
     }
 
@@ -1052,6 +1076,17 @@ mod tests {
         assert_eq!(
             BranchId::Nu7.orchard_protocol_revision(),
             Some(OrchardProtocolRevision::V3)
+        );
+        assert_eq!(
+            BranchId::Nu8.orchard_protocol_revision(),
+            Some(OrchardProtocolRevision::V3)
+        );
+        assert_eq!(u32::from(BranchId::Nu8), 0x42e1_3092);
+        assert_eq!(BranchId::try_from(0x42e1_3092u32), Ok(BranchId::Nu8));
+        assert!(
+            MAIN_NETWORK
+                .activation_height(NetworkUpgrade::Nu8)
+                .is_none()
         );
     }
 

@@ -61,10 +61,13 @@ struct ScanIvk {
 }
 
 /// Incoming-viewing keys for accounts 0..=20, used to tell a deposit from change.
+/// Used by transaction history, which is compiled only with `native`.
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 pub(crate) struct ReceiverScopeIndex {
     ivks: Vec<ScanIvk>,
 }
 
+#[cfg_attr(not(feature = "native"), allow(dead_code))]
 impl ReceiverScopeIndex {
     pub(crate) fn from_wallet(wallet: &HDWallet) -> NozyResult<Self> {
         Ok(Self {

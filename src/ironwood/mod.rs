@@ -80,6 +80,7 @@ impl Parameters for IronwoodAwareMainNetwork {
             NetworkUpgrade::Nu6_3 => Some(BlockHeight::from_u32(NU6_3_MAINNET_ACTIVATION_HEIGHT)),
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => Some(BlockHeight::from_u32(NU7_MAINNET_ACTIVATION_HEIGHT)),
+            NetworkUpgrade::Nu8 => crate::nu8::session_activation_height(false),
             other => MAIN_NETWORK.activation_height(other),
         }
     }

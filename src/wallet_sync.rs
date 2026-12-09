@@ -278,9 +278,8 @@ pub(crate) fn apply_cached_notes_resume(
             if range.scan_start < resume {
                 range.scan_start = resume;
             }
-            let batch = options.incremental_batch.max(1);
             if options.end_height.is_none() {
-                range.scan_end = range.scan_start.saturating_add(batch).min(range.chain_tip);
+                set_open_ended_scan_end(range, options);
             }
             return;
         }
@@ -288,13 +287,13 @@ pub(crate) fn apply_cached_notes_resume(
             range.scan_start = floor;
         }
         // Bound each round so witness rebuild can persist progress and the UI can update.
-        let batch = options.incremental_batch.max(1);
+        // A tip sync (API / `--to-tip`) must still reach the chain tip so a payment
+        // that confirmed past the old 1,000-block window is visible.
         if options.end_height.is_none() {
             if floor < range.scan_start {
                 range.scan_start = floor;
             }
-            let batch = options.incremental_batch.max(1);
-            range.scan_end = range.scan_start.saturating_add(batch).min(range.chain_tip);
+            set_open_ended_scan_end(range, options);
         }
         return;
     }
@@ -309,11 +308,30 @@ pub(crate) fn apply_cached_notes_resume(
     if resume > range.scan_start {
         range.scan_start = resume;
     }
-    if !options.scan_to_tip && options.end_height.is_none() {
-        let batch = options.incremental_batch.max(1);
-        range.scan_end = range.scan_start.saturating_add(batch).min(range.chain_tip);
-    } else if options.scan_to_tip && options.end_height.is_none() {
+    if options.end_height.is_none() {
+        set_open_ended_scan_end(range, options);
+    }
+}
+
+fn set_open_ended_scan_end(range: &mut ScanRange, options: &WalletSyncOptions) {
+    if options.scan_to_tip {
         range.scan_end = range.chain_tip;
+        return;
+    }
+    let batch = options.incremental_batch.max(1);
+    range.scan_end = range.scan_start.saturating_add(batch).min(range.chain_tip);
+}
+
+/// Plain incremental sync stays on [`WalletSyncOptions::incremental_batch`] blocks.
+/// `scan_to_tip` is left at the chain tip so one API sync can see a new payment.
+pub(crate) fn apply_incremental_batch_cap(range: &mut ScanRange, options: &WalletSyncOptions) {
+    if options.scan_to_tip || range.scan_start > range.scan_end {
+        return;
+    }
+    let batch = options.incremental_batch.max(1);
+    let capped = range.scan_start.saturating_add(batch).min(range.chain_tip);
+    if range.scan_end > capped {
+        range.scan_end = capped;
     }
 }
 
@@ -521,13 +539,7 @@ pub async fn sync_wallet_notes(
     apply_start_height_obfuscation(&mut range, &config, &options);
     clamp_incremental_chunk_range(&mut range, &config, &options);
 
-    let batch = options.incremental_batch.max(1);
-    if range.scan_start <= range.scan_end {
-        let capped = range.scan_start.saturating_add(batch).min(range.chain_tip);
-        if range.scan_end > capped {
-            range.scan_end = capped;
-        }
-    }
+    apply_incremental_batch_cap(&mut range, &options);
 
     let ctx = SyncRangeContext::from_range(&range);
     let (scan_start, scan_end, chain_tip_opt) = ctx.scan_fields();
@@ -943,6 +955,25 @@ mod tests {
     }
 
     #[test]
+    fn scan_to_tip_is_not_cut_to_one_thousand_blocks() {
+        let config = test_config(Some(3_500_000), "mainnet");
+        let opts = WalletSyncOptions::to_tip();
+        let mut range = resolve_scan_range(&config, &opts, 3_510_000).unwrap();
+        assert_eq!(range.scan_start, 3_500_001);
+        apply_incremental_batch_cap(&mut range, &opts);
+        assert_eq!(range.scan_end, 3_510_000);
+    }
+
+    #[test]
+    fn plain_sync_stays_on_the_thousand_block_window() {
+        let config = test_config(Some(3_500_000), "mainnet");
+        let opts = WalletSyncOptions::default();
+        let mut range = resolve_scan_range(&config, &opts, 3_510_000).unwrap();
+        apply_incremental_batch_cap(&mut range, &opts);
+        assert_eq!(range.scan_end, 3_501_001);
+    }
+
+    #[test]
     fn already_at_tip_yields_empty_scan_range() {
         let config = test_config(Some(3_100_000), "mainnet");
         let opts = WalletSyncOptions::default();
@@ -1135,6 +1166,37 @@ mod tests {
         apply_cached_notes_resume(&mut range, &config, &opts, &cached);
         assert_eq!(range.scan_start, 4_159_001);
         assert_eq!(range.scan_end, 4_159_100);
+    }
+
+    #[test]
+    fn tip_sync_with_unwitnessed_notes_still_reaches_a_far_tip() {
+        use crate::notes::SerializableOrchardNote;
+
+        let config = test_config(Some(3_500_000), "mainnet");
+        let opts = WalletSyncOptions::to_tip();
+        let mut range = resolve_scan_range(&config, &opts, 3_512_000).unwrap();
+        let cached = vec![SerializableOrchardNote {
+            note_bytes: vec![1],
+            value: 250_000,
+            address_bytes: vec![0; 43],
+            block_height: 3_400_000,
+            nullifier_bytes: vec![2; 32],
+            txid: "abc".to_string(),
+            spent: false,
+            memo: vec![],
+            orchard_incremental_witness_hex: None,
+            orchard_witness_tip_height: None,
+            ironwood_incremental_witness_hex: None,
+            ironwood_witness_tip_height: None,
+            rho_bytes: None,
+            rseed_bytes: None,
+            spent_in_txid: None,
+            pool: crate::shielded_pool::ShieldedPool::Orchard,
+        }];
+        apply_cached_notes_resume(&mut range, &config, &opts, &cached);
+        apply_incremental_batch_cap(&mut range, &opts);
+        assert_eq!(range.scan_start, 3_500_001);
+        assert_eq!(range.scan_end, 3_512_000);
     }
 
     #[test]
