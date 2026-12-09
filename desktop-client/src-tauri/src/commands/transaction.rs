@@ -116,8 +116,13 @@ pub struct SendTransactionRequest {
     pub memo: Option<String>,
     pub zebra_url: Option<String>,
     pub password: Option<String>,
-    #[serde(default)]
+    /// `true` (default) pays 10× the standard fee for faster inclusion.
+    #[serde(default = "default_send_priority")]
     pub priority: bool,
+}
+
+fn default_send_priority() -> bool {
+    true
 }
 
 #[command]
@@ -195,7 +200,7 @@ pub async fn send_transaction(
     let zebra_client = ZebraClient::new(zebra_url.clone());
 
     let pilot = nozy::PilotSendOptions {
-        priority: request.priority | nozy::NOZY_WALLET_PRIORITY_FEE,
+        priority: request.priority,
         expiry_delta_blocks: nozy::PILOT_EXPIRY_DELTA_BLOCKS,
     };
     let memo_preview = request
@@ -208,7 +213,11 @@ pub async fn send_transaction(
         &app,
         "Estimating fee",
         42,
-        "Calculating ZIP-317 priority fee…",
+        if pilot.priority {
+            "Calculating 10× inclusion fee…"
+        } else {
+            "Calculating standard fee…"
+        },
     );
 
     let fee_zatoshis =
@@ -389,12 +398,10 @@ pub async fn get_transaction_history() -> Result<Vec<serde_json::Value>, TauriEr
     }
     let current_height = config.last_scan_height.unwrap_or(0);
     let mut views = match wallet.as_ref() {
-        Some(wallet) => {
-            nozy::transaction_history::collect_wallet_transaction_views_with_wallet(
-                current_height,
-                wallet,
-            )
-        }
+        Some(wallet) => nozy::transaction_history::collect_wallet_transaction_views_with_wallet(
+            current_height,
+            wallet,
+        ),
         None => collect_wallet_transaction_views(current_height),
     }
     .map_err(|e| TauriError::from(e.to_string()))?;
@@ -417,12 +424,10 @@ pub async fn get_transaction(txid: String) -> Result<serde_json::Value, TauriErr
     let current_height = config.last_scan_height.unwrap_or(0);
 
     let views = match wallet.as_ref() {
-        Some(wallet) => {
-            nozy::transaction_history::collect_wallet_transaction_views_with_wallet(
-                current_height,
-                wallet,
-            )
-        }
+        Some(wallet) => nozy::transaction_history::collect_wallet_transaction_views_with_wallet(
+            current_height,
+            wallet,
+        ),
         None => nozy::transaction_history::collect_wallet_transaction_views(current_height),
     }
     .map_err(|e| TauriError::from(e.to_string()))?;

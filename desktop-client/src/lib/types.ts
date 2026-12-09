@@ -301,7 +301,7 @@ export interface SendTransactionRequest {
   amount_zatoshis?: number;
   memo?: string;
   password?: string;
-  /** NozyWallet always uses ZIP-317 × 4; kept for API compat, ignored by core. */
+  /** `true` pays 10× the standard fee for faster inclusion. `false` pays the standard fee. */
   priority?: boolean;
 }
 

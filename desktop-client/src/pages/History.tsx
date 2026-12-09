@@ -579,8 +579,8 @@ export function HistoryPage() {
             {selectedTx.type === "sent" && selectedTx.status === "expired" && (
               <div className="mt-2 space-y-3 border-t border-gray-600 pt-4">
                 <p className="text-sm text-gray-200">
-                  This transaction expired unmined. Speed up rebuilds a new transaction at priority
-                  fee (×4).
+                  This transaction expired unmined. Speed up rebuilds a new transaction at the
+                  10× inclusion fee.
                 </p>
                 <Input
                   type="password"
@@ -594,7 +594,7 @@ export function HistoryPage() {
                   disabled={speedUpBusy || !speedUpPassword.trim()}
                   className="w-full"
                 >
-                  {speedUpBusy ? "Building priority transaction…" : "Speed up (priority fee ×4)"}
+                  {speedUpBusy ? "Building priority transaction…" : "Speed up (10× inclusion fee)"}
                 </Button>
               </div>
             )}
