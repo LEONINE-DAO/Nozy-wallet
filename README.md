@@ -12,6 +12,8 @@ Create or restore a shielded wallet (Orchard, now Ironwood), scan for notes, and
 
 Transparent `t1` addresses are rejected in user-facing send and receive. The product is shielded-first (Orchard / unified `u1`).
 
+**NU8.** Testnet spends use consensus branch `0x42E13092`. The wallet reads the activation height from lightwalletd (`GetLightdInfo`) and does not pin a mainnet height. The public NU8 fork carries post-quantum transparent outputs (`pqvout`). On the NU8 Testnet profile, `nozy shield-transparent` moves a faucet `tm` coin into the wallet's own unified address. Shielded Orchard and Halo 2 spends on that branch stay classical. Nozy does not claim the product is post-quantum.
+
 | Surface | Path | Status |
 |--------|------|--------|
 | CLI (Nozy Lite) | `src/` | Production download |
@@ -19,6 +21,7 @@ Transparent `t1` addresses are rejected in user-facing send and receive. The pro
 | Localhost API | `api-server/` | Production for same-machine use |
 | Compact sync | `zeaking/`, `nozy-sync-engine/` | Used by the wallet |
 | Extension | `browser-extension/` | **[Chrome Web Store](https://chromewebstore.google.com/detail/nozywallet/kjbpoimgafbikmachlilkhoamdlnhooj)** — 2.0.0 Sweet Chili |
+| NU8 testnet | `src/nu8.rs` | Branch `0x42E13092`. Fork has `pqvout`; shielded spends stay classical |
 | Mobile | `nozy-mobile/`, `zeaking-ffi/` | In development |
 | Landing site | `landing/` | Marketing only |
 
