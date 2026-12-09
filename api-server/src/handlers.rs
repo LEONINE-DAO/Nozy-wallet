@@ -566,11 +566,13 @@ pub async fn sync_wallet(
             )
         })?;
 
-    let scan_to_tip = payload.end_height.is_none();
+    // Payment checks must see a deposit that landed anywhere since the last scan.
+    // A caller-supplied end height used to stop the scan about 1,000 blocks short of tip.
+    let _caller_end_height = payload.end_height;
     let options = WalletSyncOptions {
         start_height: payload.start_height,
-        end_height: payload.end_height,
-        scan_to_tip,
+        end_height: None,
+        scan_to_tip: true,
         zebra_url: payload.zebra_url,
         ..WalletSyncOptions::api_default()
     };
