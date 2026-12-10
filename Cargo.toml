@@ -207,6 +207,8 @@ exclude = [
     "nozy-signer",
     # OrchardZSA / QEDIT pins — must not unify with Ironwood orchard 0.15
     "nozy-zsa",
+    # Bonsai generation 3 — Zakura pins must not unify with the Ironwood wallet
+    "nozy-bonsai",
     # Original town game. Own workspace, not part of the wallet build.
     "docs/Era bot",
 ]
