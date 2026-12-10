@@ -219,7 +219,7 @@ fn expire_open(store: &mut InvoiceStore) -> NozyResult<()> {
 /// Extract Orchard raw receiver bytes from a unified address (for invoice matching).
 fn orchard_raw_from_ua(payment_address: &str) -> Option<[u8; 43]> {
     use zcash_address::unified::{Address as UnifiedAddress, Container, Encoding, Receiver};
-    let (_net, ua) = UnifiedAddress::decode(payment_address.trim()).ok()?;
+    let (_net, _, ua) = UnifiedAddress::decode(payment_address.trim()).ok()?;
     for receiver in ua.items() {
         if let Receiver::Orchard(raw) = receiver {
             return Some(raw);

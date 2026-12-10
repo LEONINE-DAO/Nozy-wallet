@@ -3,9 +3,10 @@ use crate::session::{load_session_wallet, load_wallet_for_send};
 use nozy::{
     estimate_transaction_fee_for_send, load_config, load_wallet_notes,
     mark_wallet_notes_spent_by_nullifier_hex, mark_wallet_notes_spent_from_spendables,
-    scan_notes_for_sending, select_single_spend_note, sync_wallet_notes,
+    rebuild_ironwood_witnesses_from_discovery, save_wallet_notes, scan_notes_for_sending,
+    select_single_spend_note,
     transaction_history::{SentTransactionRecord, SentTransactionStorage, TransactionStatus},
-    WalletSyncOptions, ZcashTransactionBuilder, ZebraClient,
+    ZcashTransactionBuilder, ZebraClient,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{command, AppHandle, Emitter};
@@ -32,15 +33,14 @@ async fn repair_ironwood_witnesses_by_rescan(
     password: Option<&str>,
     zebra_url: &str,
 ) -> Result<bool, TauriError> {
-    let notes = load_wallet_notes().map_err(|e| TauriError::from(e.to_string()))?;
-    let min_ironwood_unspent = notes
+    let mut notes = load_wallet_notes().map_err(|e| TauriError::from(e.to_string()))?;
+    let ironwood_unspent = notes
         .iter()
         .filter(|n| !n.spent && matches!(n.pool, nozy::shielded_pool::ShieldedPool::Ironwood))
-        .map(|n| n.block_height)
-        .min();
-    let Some(start_height) = min_ironwood_unspent.map(|h| h.saturating_sub(1)) else {
+        .count();
+    if ironwood_unspent == 0 {
         return Ok(false);
-    };
+    }
 
     let wallet = load_session_wallet(password)
         .await
@@ -48,18 +48,16 @@ async fn repair_ironwood_witnesses_by_rescan(
             message: e.message,
             code: e.code,
         })?;
-    let sync_result = sync_wallet_notes(
-        &wallet,
-        WalletSyncOptions {
-            start_height: Some(start_height),
-            end_height: None,
-            scan_to_tip: true,
-            zebra_url: Some(zebra_url.to_string()),
-            ..WalletSyncOptions::default()
-        },
-    )
-    .await;
-    Ok(sync_result.is_ok())
+    let zebra = ZebraClient::new(zebra_url.to_string());
+    let chain_tip = zebra
+        .get_best_block_height()
+        .await
+        .map_err(|e| TauriError::from(e.to_string()))?;
+    let rebuild =
+        rebuild_ironwood_witnesses_from_discovery(&wallet, &zebra, &mut notes, chain_tip).await;
+    let refreshed = rebuild.map_err(|e| TauriError::from(e.to_string()))?;
+    save_wallet_notes(&notes).map_err(|e| TauriError::from(e.to_string()))?;
+    Ok(refreshed > 0 || ironwood_unspent > 0)
 }
 
 fn status_key(status: &TransactionStatus) -> &'static str {
@@ -140,20 +138,17 @@ pub async fn send_transaction(
     let config = load_config();
     let recipient = nozy::input_validation::normalize_unified_address(&request.recipient);
     let expected_testnet = config.network.eq_ignore_ascii_case("testnet");
-    let prefix_ok = if expected_testnet {
-        recipient.starts_with("utest1")
-    } else {
-        recipient.starts_with("u1")
-    };
+    let prefix_ok =
+        nozy::input_validation::unified_prefix_matches_network(&recipient, expected_testnet);
     if !prefix_ok || recipient.len() < 78 {
         return Ok(SendTransactionResponse {
             success: false,
             txid: None,
             message: if expected_testnet {
-                "Invalid recipient address. Testnet sends require a valid Orchard unified address (utest1...)."
+                "Invalid recipient address. Testnet sends require a unified address (zutest1... or utest1...) with an Orchard receiver."
                     .to_string()
             } else {
-                "Invalid recipient address. Mainnet sends require a valid Orchard unified address (u1...)."
+                "Invalid recipient address. Mainnet sends require a unified address (zu1... or u1...) with an Orchard receiver."
                     .to_string()
             },
         });
@@ -193,9 +188,12 @@ pub async fn send_transaction(
         "Gathering spendable Orchard notes…",
     );
 
-    let spendable_notes = scan_notes_for_sending(&wallet, &zebra_url)
-        .await
-        .map_err(|e| TauriError::from(e.to_string()))?;
+    let spendable_notes = match scan_notes_for_sending(&wallet, &zebra_url).await {
+        Ok(notes) => notes,
+        Err(e) => {
+            return Err(TauriError::from(e.to_string()));
+        }
+    };
 
     let zebra_client = ZebraClient::new(zebra_url.clone());
 
@@ -360,11 +358,13 @@ pub async fn send_transaction(
                 ),
             })
         }
-        Err(e) => Ok(SendTransactionResponse {
-            success: false,
-            txid: None,
-            message: format!("Failed to send transaction: {}", e),
-        }),
+        Err(e) => {
+            Ok(SendTransactionResponse {
+                success: false,
+                txid: None,
+                message: format!("Failed to send transaction: {}", e),
+            })
+        }
     }
 }
 

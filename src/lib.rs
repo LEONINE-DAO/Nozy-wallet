@@ -1,6 +1,7 @@
 // ============================================================
 // WASM-safe modules (available on all targets)
 // ============================================================
+pub mod address_network;
 pub mod error;
 pub mod fee_policy;
 #[cfg(feature = "native")]
@@ -241,9 +242,9 @@ pub use ironwood::{
 };
 #[cfg(feature = "native")]
 pub use ironwood_tx::{
-    build_single_ironwood_spend, refresh_ironwood_cached_witnesses_to_tip,
-    select_single_ironwood_spend_note, IronwoodWitnessProvider,
-    ZebraJsonRpcIronwoodWitnessProvider,
+    build_single_ironwood_spend, rebuild_ironwood_witnesses_from_discovery,
+    refresh_ironwood_cached_witnesses_to_tip, select_single_ironwood_spend_note,
+    warm_ironwood_proving_key, IronwoodWitnessProvider, ZebraJsonRpcIronwoodWitnessProvider,
 };
 #[cfg(feature = "native")]
 pub use keystone::{
@@ -352,7 +353,10 @@ pub use transaction_history::{
     TransactionView,
 };
 #[cfg(feature = "native")]
-pub use transparent_to_shielded::shield_testnet_transparent_balance;
+pub use transparent_to_shielded::{
+    nu8_faucet_address_allowed, request_nu8_faucet, shield_testnet_transparent_balance,
+    Nu8FaucetGrant,
+};
 #[cfg(feature = "native")]
 pub use tx_lifecycle::{expire_stale_pending_transactions, speed_up_transaction};
 #[cfg(feature = "native")]

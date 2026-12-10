@@ -9,6 +9,8 @@
  * Sprout, Sapling-only, unknown `req-` parameters, and multi-recipient requests.
  */
 
+import { isMainnetUnifiedAddress, isTestnetUnifiedAddress } from "./zns";
+
 const MAX_ZEC = 21_000_000;
 const MAX_MEMO_BYTES = 512;
 const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -222,8 +224,10 @@ function assertShieldedUa(addr: string): void {
       "Nozy pays Unified Addresses only (u1…). Sapling-only payment requests are not supported.",
     );
   }
-  if (!(a.startsWith("u1") || a.startsWith("utest1") || a.startsWith("uregtest1"))) {
-    throw new Zip321Error("Payment URI must use a shielded Unified Address (u1 / utest1)");
+  if (!(isMainnetUnifiedAddress(a) || isTestnetUnifiedAddress(a))) {
+    throw new Zip321Error(
+      "Payment URI must use a shielded Unified Address (zu / zutest, or an existing u1 / utest1)",
+    );
   }
 }
 

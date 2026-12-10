@@ -275,8 +275,14 @@ export function HistoryPage() {
       toast.error("Name is required");
       return;
     }
-    if (!addr.startsWith("u1") && !addr.startsWith("utest1") && !addr.startsWith("zs1")) {
-      toast.error("Address must be a shielded address (u1, utest1, or zs1)");
+    if (
+      !addr.startsWith("u1") &&
+      !addr.startsWith("utest1") &&
+      !addr.startsWith("zu1") &&
+      !addr.startsWith("zutest1") &&
+      !addr.startsWith("zs1")
+    ) {
+      toast.error("Address must be a shielded address (zu, zutest, u1, utest1, or zs1)");
       return;
     }
     setSaveContactSaving(true);
@@ -537,6 +543,8 @@ export function HistoryPage() {
               </div>
               {(selectedTx.address.startsWith("u1") ||
                 selectedTx.address.startsWith("utest1") ||
+                selectedTx.address.startsWith("zu1") ||
+                selectedTx.address.startsWith("zutest1") ||
                 selectedTx.address.startsWith("zs1")) && (
                 <Button
                   variant="ghost"

@@ -524,7 +524,7 @@ pub async fn sync_wallet_notes(
         )
     })?;
 
-    let notes_before = load_wallet_notes().map_err(|e| {
+    let mut notes_before = load_wallet_notes().map_err(|e| {
         WalletSyncError::with_range(
             WalletSyncPhase::LoadNotes,
             e,
@@ -534,7 +534,32 @@ pub async fn sync_wallet_notes(
             Some(chain_tip),
         )
     })?;
-    apply_empty_cache_backfill(&mut range, &config, &options, &notes_before);
+    // A fork reset leaves cached notes whose creating tx is not in the best chain.
+    // Those notes have no witness and are not a scan gap. Drop them before witness
+    // work so sync can finish and the balance matches this chain.
+    let absent = absent_note_txids(&zebra_client, &notes_before).await;
+    let removed = remove_notes_with_txids(&mut notes_before, &absent);
+    if removed > 0 {
+        tracing::info!(
+            removed,
+            "dropped notes whose transactions are not in the active chain"
+        );
+        save_wallet_notes(&notes_before).map_err(|e| {
+            WalletSyncError::with_range(
+                WalletSyncPhase::Persist,
+                e,
+                None,
+                None,
+                None,
+                Some(chain_tip),
+            )
+        })?;
+    }
+    // An emptied cache after a chain reset is not a first scan. Backfill would
+    // walk from the default start height to tip.
+    if removed == 0 {
+        apply_empty_cache_backfill(&mut range, &config, &options, &notes_before);
+    }
     apply_cached_notes_resume(&mut range, &config, &options, &notes_before);
     apply_start_height_obfuscation(&mut range, &config, &options);
     clamp_incremental_chunk_range(&mut range, &config, &options);
@@ -772,6 +797,49 @@ fn pool_witness_hex_missing(note: &crate::notes::SerializableOrchardNote) -> boo
     !note.spent && note.witness_hex_for_pool().is_none_or(|h| h.is_empty())
 }
 
+/// Txids of unspent notes that have no witness and are not in the active chain.
+///
+/// A transport error leaves the note in place. Only an explicit miss (`code -5`) drops it.
+async fn absent_note_txids(
+    zebra: &ZebraClient,
+    notes: &[crate::notes::SerializableOrchardNote],
+) -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut absent = std::collections::HashSet::new();
+    for note in notes.iter().filter(|n| pool_witness_hex_missing(n)) {
+        if note.txid.is_empty() || !seen.insert(note.txid.clone()) {
+            continue;
+        }
+        match zebra.transaction_in_active_chain(&note.txid).await {
+            Ok(false) => {
+                absent.insert(note.txid.clone());
+            }
+            Ok(true) => {}
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    txid = %note.txid,
+                    "left note in cache; chain membership check failed"
+                );
+            }
+        }
+    }
+    absent
+}
+
+/// Remove notes created by `absent_txids`. Returns how many rows were removed.
+fn remove_notes_with_txids(
+    notes: &mut Vec<crate::notes::SerializableOrchardNote>,
+    absent_txids: &std::collections::HashSet<String>,
+) -> usize {
+    if absent_txids.is_empty() {
+        return 0;
+    }
+    let before = notes.len();
+    notes.retain(|n| n.txid.is_empty() || !absent_txids.contains(&n.txid));
+    before - notes.len()
+}
+
 /// Rebuild pool witness hex for unspent notes that were scanned without tracking.
 async fn bootstrap_missing_orchard_witness_hex(
     wallet: &HDWallet,
@@ -818,6 +886,9 @@ async fn finish_caught_up_sync(
         .filter(|n| pool_witness_hex_missing(n))
         .count();
     bootstrap_missing_orchard_witness_hex(wallet, zebra_client, &mut notes_mut).await;
+    // Discovery rebuild was tried here and rejected: logs showed
+    // "Ironwood witness rebuild left 2 note(s) without a matching treestate root"
+    // on every caught-up sync, and the desktop process stayed CPU-bound until the window blanked.
     let missing_after = notes_mut
         .iter()
         .filter(|n| pool_witness_hex_missing(n))
@@ -1027,6 +1098,45 @@ mod tests {
         let target = witness_catchup_target_height(&notes, chain_tip);
         assert_eq!(target, 3_379_050 + DEFAULT_INCREMENTAL_BATCH);
         assert!(target < chain_tip);
+    }
+
+    #[test]
+    fn absent_txids_drop_only_those_notes() {
+        use std::collections::HashSet;
+
+        let mut notes = vec![
+            sample_note("gone", false),
+            sample_note("gone", false),
+            sample_note("kept", false),
+            sample_note("spent-row", true),
+        ];
+        notes[3].txid = "gone".to_string();
+        let absent: HashSet<String> = HashSet::from(["gone".to_string()]);
+        assert_eq!(remove_notes_with_txids(&mut notes, &absent), 3);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].txid, "kept");
+    }
+
+    fn sample_note(txid: &str, spent: bool) -> crate::notes::SerializableOrchardNote {
+        use crate::notes::SerializableOrchardNote;
+        SerializableOrchardNote {
+            note_bytes: vec![1],
+            value: 1,
+            address_bytes: vec![0; 43],
+            block_height: 1,
+            nullifier_bytes: vec![2; 32],
+            txid: txid.to_string(),
+            spent,
+            memo: vec![],
+            orchard_incremental_witness_hex: None,
+            orchard_witness_tip_height: None,
+            ironwood_incremental_witness_hex: None,
+            ironwood_witness_tip_height: None,
+            rho_bytes: None,
+            rseed_bytes: None,
+            spent_in_txid: None,
+            pool: crate::shielded_pool::ShieldedPool::Ironwood,
+        }
     }
 
     #[test]

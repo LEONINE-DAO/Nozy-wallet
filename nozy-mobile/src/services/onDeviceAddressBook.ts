@@ -8,6 +8,8 @@ function isShieldedAddress(address: string): boolean {
   return (
     a.startsWith("u1") ||
     a.startsWith("utest1") ||
+    a.startsWith("zu1") ||
+    a.startsWith("zutest1") ||
     a.startsWith("zs1") ||
     a.startsWith("ztestsapling")
   );

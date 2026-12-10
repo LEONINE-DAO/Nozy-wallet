@@ -62,7 +62,7 @@ impl ZcashTransactionBuilder {
         use crate::privacy::validate_shielded_address;
         validate_shielded_address(recipient_address)?;
 
-        let (_, decoded) =
+        let (_, _, decoded) =
             zcash_address::unified::Address::decode(recipient_address).map_err(|e| {
                 NozyError::InvalidOperation(format!("Invalid recipient address: {}", e))
             })?;
@@ -74,7 +74,7 @@ impl ZcashTransactionBuilder {
 
         if !has_orchard {
             return Err(NozyError::InvalidOperation(
-                "Recipient must include an Orchard receiver (ZIP-316). Sapling-only addresses are not supported."
+                "This address has no Orchard receiver. NU8 makes Sapling withdrawal-only, so Send will not pay a Sapling recipient."
                     .to_string(),
             ));
         }

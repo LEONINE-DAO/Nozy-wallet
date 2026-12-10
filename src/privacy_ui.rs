@@ -36,7 +36,7 @@ pub fn show_privacy_comparison() {
 
 /// Display privacy status for address
 pub fn show_address_privacy_status(address: &str) {
-    if address.starts_with("u1") || address.starts_with("zs1") || address.starts_with("utest1") {
+    if crate::input_validation::is_unified_address_prefix(address) || address.starts_with("zs1") {
         println!("🛡️  Shielded Address - Privacy Protected");
     } else if address.starts_with("t1") {
         println!("⚠️  WARNING: Transparent address detected!");

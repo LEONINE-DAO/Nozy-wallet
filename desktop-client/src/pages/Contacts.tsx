@@ -62,8 +62,14 @@ export function ContactsPage() {
       toast.error("Name and address are required");
       return;
     }
-    if (!address.startsWith("u1") && !address.startsWith("utest1") && !address.startsWith("zs1")) {
-      toast.error("Address must be a shielded address (u1, utest1, or zs1)");
+    if (
+      !address.startsWith("u1") &&
+      !address.startsWith("utest1") &&
+      !address.startsWith("zu1") &&
+      !address.startsWith("zutest1") &&
+      !address.startsWith("zs1")
+    ) {
+      toast.error("Address must be a shielded address (zu, zutest, u1, utest1, or zs1)");
       return;
     }
     setAddSaving(true);
@@ -139,7 +145,7 @@ export function ContactsPage() {
               required
             />
             <Input
-              label="Address (u1, utest1, or zs1)"
+              label="Address (zu, zutest, u1, utest1, or zs1)"
               placeholder="Shielded address"
               value={addAddress}
               onChange={(e) => setAddAddress(e.target.value)}
@@ -155,7 +161,8 @@ export function ContactsPage() {
               autoComplete="off"
             />
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              Paste a shielded Zcash address starting with <span className="font-mono">u1</span>,{" "}
+              Paste a shielded Zcash address starting with <span className="font-mono">zu</span>,{" "}
+              <span className="font-mono">zutest</span>, <span className="font-mono">u1</span>,{" "}
               <span className="font-mono">utest1</span>, or <span className="font-mono">zs1</span>.
             </p>
             <div className="flex gap-2 justify-end pt-2">

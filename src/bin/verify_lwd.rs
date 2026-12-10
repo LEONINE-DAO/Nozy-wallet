@@ -54,9 +54,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(2);
     }
     println!("donation_address: {}", donation);
-    if !donation.starts_with("u1") {
+    if !donation.starts_with("u1") && !donation.starts_with("zu1") {
         eprintln!(
-            "warn: donation address should be a unified address (u1...) with Orchard receiver"
+            "warn: donation address should be a unified address (zu1... or u1...) with an Orchard receiver"
         );
     }
     Ok(())

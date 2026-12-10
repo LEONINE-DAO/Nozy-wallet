@@ -1353,7 +1353,7 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
           <p className="text-xs text-gray-500 dark:text-gray-400 ml-1">
             Active network:{" "}
             <span className="font-medium text-gray-700 dark:text-gray-300">
-              {activeNetwork === "testnet" ? "Testnet (utest1…)" : "Mainnet (u1…)"}
+              {activeNetwork === "testnet" ? "Testnet (zutest1… / utest1…)" : "Mainnet (zu1… / u1…)"}
             </span>
           </p>
         )}

@@ -3,11 +3,10 @@ use crate::error::TauriError;
 use nozy::{
     assess_send_egress, estimate_orchard_send_fee_zatoshis, fetch_pool_balances,
     gather_sync_status, ironwood_user_notices, is_ironwood_active, load_config,
-    load_orchard_migration_schedule, load_wallet_notes, max_serialized_witness_lag_blocks,
-    nu6_3_activation_height, plan_orchard_migration_at, previous_zip318_anchor_boundary,
-    safer_migration_status_snapshot, shielded_pool::ShieldedPool, MigrationNetworkPrivacyOpts,
-    MigrationReadinessState, ZebraClient, MAX_SEND_WITNESS_LAG_BLOCKS,
-    NU6_3_MAINNET_ACTIVATION_TARGET, NU6_3_TESTNET_ACTIVATION_TARGET,
+    load_orchard_migration_schedule, load_wallet_notes, nu6_3_activation_height,
+    plan_orchard_migration_at, previous_zip318_anchor_boundary, safer_migration_status_snapshot,
+    shielded_pool::ShieldedPool, MigrationNetworkPrivacyOpts, MigrationReadinessState, ZebraClient,
+    MAX_SEND_WITNESS_LAG_BLOCKS, NU6_3_MAINNET_ACTIVATION_TARGET, NU6_3_TESTNET_ACTIVATION_TARGET,
 };
 use serde::{Deserialize, Serialize};
 use tauri::command;
@@ -18,6 +17,8 @@ pub struct SyncStatusResponse {
     pub last_scan_height: Option<u32>,
     pub scan_gap_blocks: Option<u32>,
     pub witness_lag_blocks: u32,
+    /// Unspent notes with no persisted witness. These are not "chain tip blocks behind".
+    pub witness_notes_missing: u32,
     pub witness_fresh_for_send: bool,
     pub max_send_witness_lag_blocks: u32,
     pub lightwalletd_url: String,
@@ -43,16 +44,32 @@ pub async fn get_sync_status() -> Result<SyncStatusResponse, TauriError> {
     };
 
     let notes = load_wallet_notes().unwrap_or_default();
+    // A missing witness tip is not height 0. Counting it that way reports the whole
+    // chain (~4.7M blocks) as "behind" after the scan is already at tip.
+    let witness_notes_missing = notes
+        .iter()
+        .filter(|n| !n.spent && !n.witness_hex_for_pool().is_some_and(|w| !w.is_empty()))
+        .count() as u32;
     let witness_lag_blocks = zebra_tip
-        .map(|tip| max_serialized_witness_lag_blocks(&notes, tip))
+        .map(|tip| {
+            notes
+                .iter()
+                .filter(|n| !n.spent)
+                .filter_map(|n| n.witness_tip_height_for_pool().filter(|t| *t > 0))
+                .map(|stored| tip.saturating_sub(stored))
+                .max()
+                .unwrap_or(0)
+        })
         .unwrap_or(0);
-    let witness_fresh_for_send = witness_lag_blocks <= MAX_SEND_WITNESS_LAG_BLOCKS;
+    let witness_fresh_for_send =
+        witness_notes_missing == 0 && witness_lag_blocks <= MAX_SEND_WITNESS_LAG_BLOCKS;
 
     let message = build_status_message(
         zebra_tip,
         last_scan,
         scan_gap_blocks,
         witness_lag_blocks,
+        witness_notes_missing,
         witness_fresh_for_send,
     );
 
@@ -61,6 +78,7 @@ pub async fn get_sync_status() -> Result<SyncStatusResponse, TauriError> {
         last_scan_height: last_scan,
         scan_gap_blocks,
         witness_lag_blocks,
+        witness_notes_missing,
         witness_fresh_for_send,
         max_send_witness_lag_blocks: MAX_SEND_WITNESS_LAG_BLOCKS,
         lightwalletd_url: snapshot.lightwalletd_url,
@@ -77,6 +95,7 @@ fn build_status_message(
     last_scan: Option<u32>,
     scan_gap: Option<u32>,
     witness_lag: u32,
+    witness_notes_missing: u32,
     witness_fresh: bool,
 ) -> String {
     let mut parts = Vec::new();
@@ -101,7 +120,11 @@ fn build_status_message(
         _ => parts.push("Zebra unreachable — check network settings".to_string()),
     }
 
-    if witness_fresh {
+    if witness_notes_missing > 0 {
+        parts.push(format!(
+            "{witness_notes_missing} shielded notes have no witness yet — scan position is separate from this"
+        ));
+    } else if witness_fresh {
         parts.push(format!("Orchard witness lag {witness_lag} blocks"));
     } else {
         parts.push(format!(

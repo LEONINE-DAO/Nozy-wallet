@@ -23,17 +23,17 @@ mod tests {
     const PHRASE_12: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
     #[test]
-    fn mainnet_identity_is_u1_and_uview_with_both_receivers() {
+    fn mainnet_identity_is_orchard_only_u1_and_uview() {
         let id = mainnet_signer_identity(PHRASE_24).unwrap();
         assert!(
-            id.receive_address.starts_with("u1"),
+            id.receive_address.starts_with("zu1"),
             "{}",
             id.receive_address
         );
         assert!(id.ufvk.starts_with("uview1"), "{}", id.ufvk);
-        let (_, ua) = zcash_address::unified::Address::decode(&id.receive_address).unwrap();
+        let (_, _, ua) = zcash_address::unified::Address::decode(&id.receive_address).unwrap();
         assert!(ua.items().iter().any(|i| matches!(i, Receiver::Orchard(_))));
-        assert!(ua.items().iter().any(|i| matches!(i, Receiver::Sapling(_))));
+        assert!(!ua.items().iter().any(|i| matches!(i, Receiver::Sapling(_))));
     }
 
     #[test]

@@ -305,13 +305,13 @@ fn assert_shielded_ua(addr: &str) -> NozyResult<()> {
     }
     if a.starts_with("zs1") || a.starts_with("ztestsapling") || a.starts_with("zregtestsapling") {
         return Err(NozyError::InvalidInput(
-            "Nozy pays Unified Addresses only (u1…). Sapling-only payment requests are not supported."
+            "Nozy pays Unified Addresses only. Sapling-only payment requests are not supported."
                 .into(),
         ));
     }
-    if !(a.starts_with("u1") || a.starts_with("utest1") || a.starts_with("uregtest1")) {
+    if !crate::input_validation::is_unified_address_prefix(&a) {
         return Err(NozyError::InvalidInput(
-            "Payment URI must use a shielded Unified Address (u1 / utest1)".into(),
+            "Payment URI must use a shielded Unified Address (zu / zutest, or an existing u1 / utest1)".into(),
         ));
     }
     Ok(())

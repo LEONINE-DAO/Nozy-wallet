@@ -14,11 +14,10 @@ resolver = "2"
 nozy = { path = "../", default-features = false, features = ["signer"] }
 
 [dev-dependencies]
-zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
+zcash_address = "0.14.1"
 
 # Match the root workspace pins. This crate is outside that workspace.
 [patch.crates-io]
-zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
 zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
 zcash_protocol = { path = "../third_party/zcash_protocol" }
 zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }

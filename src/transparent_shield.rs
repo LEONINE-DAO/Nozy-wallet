@@ -160,8 +160,9 @@ fn outpoint_from_display_txid(txid_hex: &str, vout: u32) -> NozyResult<OutPoint>
 
 fn orchard_receiver(recipient_ua: &str) -> NozyResult<orchard::Address> {
     let recipient_ua = crate::input_validation::normalize_unified_address(recipient_ua);
-    let (network_type, decoded) = zcash_address::unified::Address::decode(&recipient_ua)
+    let (network_type, _, decoded) = zcash_address::unified::Address::decode(&recipient_ua)
         .map_err(|e| NozyError::InvalidOperation(format!("Invalid recipient address: {e}")))?;
+    let network_type = crate::address_network::from_address_network(network_type);
     if network_type != NetworkType::Main {
         return Err(NozyError::InvalidOperation(
             "transparent shield recipient must be a mainnet unified address".into(),

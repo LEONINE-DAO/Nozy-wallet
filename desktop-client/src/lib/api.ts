@@ -53,6 +53,9 @@ import {
   IronwoodBroadcastRequest,
   IronwoodBroadcastResponse,
   SaplingStatusResponse,
+  TestnetTransparentStatus,
+  TestnetFaucetResponse,
+  TestnetShieldResponse,
   SaplingScanRequest,
   SaplingScanResponse,
   SaplingShieldRequest,
@@ -293,6 +296,21 @@ export const walletApi = {
     request: SaplingShieldRequest = {}
   ): Promise<{ data: SaplingShieldResponse }> => {
     const result = await invoke<SaplingShieldResponse>("shield_sapling", { request });
+    return { data: result };
+  },
+
+  getTestnetTransparentStatus: async (): Promise<{ data: TestnetTransparentStatus }> => {
+    const result = await invoke<TestnetTransparentStatus>("get_testnet_transparent_status");
+    return { data: result };
+  },
+
+  requestTestnetFaucet: async (): Promise<{ data: TestnetFaucetResponse }> => {
+    const result = await invoke<TestnetFaucetResponse>("request_testnet_faucet");
+    return { data: result };
+  },
+
+  shieldTestnetTransparent: async (): Promise<{ data: TestnetShieldResponse }> => {
+    const result = await invoke<TestnetShieldResponse>("shield_testnet_transparent");
     return { data: result };
   },
 

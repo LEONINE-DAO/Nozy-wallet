@@ -205,11 +205,13 @@ pub async fn keystone_prepare_send(
         }));
     }
 
-    if !payload.recipient.starts_with("u1") || payload.recipient.len() < 78 {
+    if !nozy::input_validation::is_mainnet_unified_prefix(&payload.recipient)
+        || payload.recipient.len() < 78
+    {
         return Ok(ResponseJson(KeystonePrepareResponse {
             success: false,
             message: Some(
-                "Invalid recipient. Use a mainnet Orchard unified address (u1…).".to_string(),
+                "Invalid recipient. Use a mainnet unified address (zu1… or u1…) with an Orchard receiver.".to_string(),
             ),
             summary: None,
             action_count: None,

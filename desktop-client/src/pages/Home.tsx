@@ -17,6 +17,7 @@ import { Modal } from "../components/Modal";
 import { ReceiveContent } from "../components/ReceiveContent";
 import { Tooltip } from "../components/Tooltip";
 import { BlockSyncPanel } from "../components/BlockSyncPanel";
+import { Nu8TransparentCard } from "../components/Nu8TransparentCard";
 import { useSettingsStore } from "../store/settingsStore";
 import { getZecPriceInFiat, formatFiatAmount } from "../utils/price";
 import { walletApi } from "../lib/api";
@@ -424,6 +425,8 @@ export function HomePage({ onNavigate }: HomePageProps) {
               {sendBlockedReason}
             </div>
           ) : null}
+
+          <Nu8TransparentCard />
 
           {hasSapling && poolTab === "sapling" ? (
             <div className="mt-4 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100/90">

@@ -176,7 +176,7 @@ pub async fn build_keystone_send_pczt(
     let spendable = select_single_spend_note(spendable_notes, amount_zatoshis, fee_zatoshis)?;
     let fvk = orchard_fvk_for_send(wallet, keystone, spendable)?;
 
-    let (_, decoded) = zcash_address::unified::Address::decode(recipient_address)
+    let (_, _, decoded) = zcash_address::unified::Address::decode(recipient_address)
         .map_err(|e| NozyError::InvalidOperation(format!("Invalid recipient address: {e}")))?;
 
     let mut orchard_receiver = None;

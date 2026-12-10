@@ -92,6 +92,10 @@ export function formatSyncProgressMessage(status: SyncStatusResponse | null): st
     return `${gap.toLocaleString()} blocks behind tip · scanned ${lastLabel} of ${tipLabel}${catchUp}`;
   }
 
+  if ((status.witness_notes_missing ?? 0) > 0) {
+    return `Scan at tip · ${status.witness_notes_missing} notes still need a witness (not a block gap)`;
+  }
+
   if (!status.witness_fresh_for_send) {
     return `Scan at tip · updating Orchard witnesses (${status.witness_lag_blocks.toLocaleString()} blocks behind)`;
   }
@@ -145,6 +149,15 @@ export function describeSyncStatus(status: SyncStatusResponse | null): SyncOutco
       caughtUp: false,
       kind: "info",
       message: `Wallet scan is ${gap.toLocaleString()} blocks behind tip (scanned ${last?.toLocaleString() ?? "—"}, tip ${tip.toLocaleString()}).`,
+    };
+  }
+
+  if ((status.witness_notes_missing ?? 0) > 0) {
+    return {
+      status,
+      caughtUp: false,
+      kind: "info",
+      message: `Scan is at tip ${tip.toLocaleString()}. ${status.witness_notes_missing} notes still need a witness rebuilt — that is not ${tip.toLocaleString()} blocks left to scan.`,
     };
   }
 
@@ -264,7 +277,15 @@ async function syncWalletToTipInner(
     }
 
     const gap = lastStatus.scan_gap_blocks ?? 0;
-    if (gap > 0 || !lastStatus.witness_fresh_for_send) {
+    if (gap > 0) {
+      continue;
+    }
+    // Missing witnesses are not a scan gap. One sync already tried to rebuild them;
+    // repeating that call does not move last_scan and just hammers the node.
+    if ((lastStatus.witness_notes_missing ?? 0) > 0 && lastStatus.witness_lag_blocks === 0) {
+      return outcome;
+    }
+    if (!lastStatus.witness_fresh_for_send) {
       continue;
     }
 
@@ -315,6 +336,13 @@ export function isWalletReadyForSend(status: SyncStatusResponse): {
     };
   }
 
+  if ((status.witness_notes_missing ?? 0) > 0) {
+    return {
+      ready: false,
+      reason: `${status.witness_notes_missing} notes have no witness yet. Sync once so they can be rebuilt, then send.`,
+    };
+  }
+
   if (!status.witness_fresh_for_send) {
     return {
       ready: false,
@@ -331,7 +359,14 @@ export function isWalletCaughtUp(status: SyncStatusResponse): boolean {
 }
 
 export function needsWalletSync(status: SyncStatusResponse): boolean {
-  return !isWalletCaughtUp(status);
+  const gap = status.scan_gap_blocks ?? 0;
+  if (gap > 0 || status.zebra_tip == null) return true;
+  // Notes with no witness are not a scan gap. Rebuilding them on every auto-sync
+  // pegged the desktop process and blanked the window.
+  if ((status.witness_notes_missing ?? 0) > 0 && status.witness_lag_blocks === 0) {
+    return false;
+  }
+  return !status.witness_fresh_for_send;
 }
 
 export async function refreshWalletAddress(): Promise<string | null> {

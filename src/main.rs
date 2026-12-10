@@ -1482,7 +1482,7 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
             }
 
             match zcash_address::unified::Address::decode(&actual_recipient) {
-                Ok((_, ua)) => {
+                Ok((_, _, ua)) => {
                     use zcash_address::unified::Container;
                     let mut has_orchard = false;
                     for item in ua.items() {
@@ -1492,7 +1492,7 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
                     }
                     if !has_orchard {
                         return Err(NozyError::AddressParsing(
-                            "Recipient must include an Orchard receiver (Orchard-only wallet)."
+                            "This address has no Orchard receiver. NU8 makes Sapling withdrawal-only, so Send will not pay a Sapling recipient."
                                 .to_string(),
                         ));
                     }

@@ -34,6 +34,13 @@ const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const NON_NAME_PREFIXES = [
   "u1",
   "utest1",
+  "uregtest1",
+  "zu1",
+  "zutest1",
+  "zuregtest1",
+  "tu1",
+  "tutest1",
+  "turegtest1",
   "t1",
   "t2",
   "tm",
@@ -41,6 +48,28 @@ const NON_NAME_PREFIXES = [
   "ztestsapling",
   "zregtestsapling"
 ] as const;
+
+const MAINNET_UNIFIED_PREFIXES = ["u1", "zu1", "tu1"] as const;
+const TESTNET_UNIFIED_PREFIXES = [
+  "utest1",
+  "zutest1",
+  "tutest1",
+  "uregtest1",
+  "zuregtest1",
+  "turegtest1"
+] as const;
+
+function hasPrefix(value: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((prefix) => value.startsWith(prefix));
+}
+
+export function isMainnetUnifiedAddress(value: string): boolean {
+  return hasPrefix(normalizeUnifiedAddress(value), MAINNET_UNIFIED_PREFIXES);
+}
+
+export function isTestnetUnifiedAddress(value: string): boolean {
+  return hasPrefix(normalizeUnifiedAddress(value), TESTNET_UNIFIED_PREFIXES);
+}
 
 export function znsIndexerUrl(network: ZnsNetwork = "mainnet"): string {
   return network === "testnet" ? TESTNET_URL : MAINNET_URL;
@@ -52,7 +81,7 @@ export function normalizeUnifiedAddress(value: string): string {
 
 export function isUnifiedZcashAddress(value: string): boolean {
   const normalized = normalizeUnifiedAddress(value);
-  if (!normalized.startsWith("u1") && !normalized.startsWith("utest1")) return false;
+  if (!isMainnetUnifiedAddress(normalized) && !isTestnetUnifiedAddress(normalized)) return false;
   return normalized.length >= UA_MIN_LEN && normalized.length <= UA_MAX_LEN;
 }
 
@@ -101,25 +130,36 @@ export function classifyRecipientInput(
 
   if (isUnifiedZcashAddress(trimmed)) {
     const address = normalizeUnifiedAddress(trimmed);
-    if (network === "testnet" && !address.startsWith("utest1")) {
+    if (network === "testnet" && !isTestnetUnifiedAddress(address)) {
       return {
         kind: "invalid",
         message:
-          "Invalid for this wallet: testnet recipients must use utest1… addresses."
+          "Invalid for this wallet: testnet recipients must use zutest1… or utest1… addresses."
       };
     }
-    if (network === "mainnet" && !address.startsWith("u1")) {
+    if (network === "mainnet" && !isMainnetUnifiedAddress(address)) {
       return {
         kind: "invalid",
         message:
-          "Invalid for this wallet: mainnet recipients must use u1… addresses."
+          "Invalid for this wallet: mainnet recipients must use zu1… or u1… addresses."
       };
     }
     return { kind: "valid_address", address };
   }
 
   const compact = normalizeUnifiedAddress(trimmed);
-  if (compact.startsWith("u1") || compact.startsWith("utest1")) {
+  if (
+    compact.startsWith("zs1") ||
+    compact.startsWith("ztestsapling") ||
+    compact.startsWith("zregtestsapling")
+  ) {
+    return {
+      kind: "invalid",
+      message:
+        "Sapling addresses cannot receive. NU8 makes Sapling withdrawal-only. Use a unified address (zu1… / zutest1…, or an existing u1… / utest1…) with an Orchard receiver."
+    };
+  }
+  if (hasPrefix(compact, MAINNET_UNIFIED_PREFIXES) || hasPrefix(compact, TESTNET_UNIFIED_PREFIXES)) {
     return {
       kind: "invalid",
       message:
@@ -272,7 +312,7 @@ export async function resolveSendRecipient(
     return { kind: "address", address: normalizeUnifiedAddress(trimmed) };
   }
   const compact = normalizeUnifiedAddress(trimmed);
-  if (compact.startsWith("u1") || compact.startsWith("utest1")) {
+  if (hasPrefix(compact, MAINNET_UNIFIED_PREFIXES) || hasPrefix(compact, TESTNET_UNIFIED_PREFIXES)) {
     return {
       kind: "invalid",
       message:

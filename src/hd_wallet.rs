@@ -16,7 +16,7 @@ use orchard::{
     keys::{DiversifierIndex, FullViewingKey, Scope, SpendingKey},
     Address as OrchardAddress,
 };
-use zcash_address::unified::{Address as UnifiedAddress, Encoding, Receiver};
+use zcash_address::unified::{Address as UnifiedAddress, Encoding, Receiver, Revision, Uitem};
 use zcash_protocol::consensus::{NetworkConstants, NetworkType};
 use zip32::AccountId;
 
@@ -171,8 +171,7 @@ impl HDWallet {
         let orchard_address: OrchardAddress =
             orchard_fvk.address_at(diversifier_index, Scope::External);
 
-        let sapling_raw = self.sapling_receiver_bytes(secure_seed.as_bytes(), account)?;
-        self.create_unified_address(orchard_address, sapling_raw.as_ref(), network)
+        self.create_unified_address(orchard_address, network)
     }
 
     /// BIP44 transparent P2PKH address, `m/44'/<coin_type>'/0'/0/0`.
@@ -207,53 +206,32 @@ impl HDWallet {
             })?;
 
         let orchard_fvk = FullViewingKey::from(&orchard_sk);
-        let sapling_raw = self.sapling_receiver_bytes(secure_seed.as_bytes(), account)?;
 
         for i in 0..count {
             let diversifier_index = DiversifierIndex::from(start_index + i);
             let orchard_address: OrchardAddress =
                 orchard_fvk.address_at(diversifier_index, Scope::External);
-            let unified_address =
-                self.create_unified_address(orchard_address, sapling_raw.as_ref(), network)?;
+            let unified_address = self.create_unified_address(orchard_address, network)?;
             addresses.push(unified_address);
         }
 
         Ok(addresses)
     }
 
-    /// Account-default Sapling payment address bytes for UA receivers (Phase 3).
-    ///
-    /// Uses the first valid ZIP-32 diversifier at/after index 0 for `account`.
-    /// Builds without `native` or `signer` stay Orchard-only.
-    #[cfg(any(feature = "native", feature = "signer"))]
-    fn sapling_receiver_bytes(&self, seed: &[u8], account: u32) -> NozyResult<Option<[u8; 43]>> {
-        let keys = crate::sapling_keys::derive_sapling_account_keys(seed, account, 0)?;
-        Ok(Some(keys.payment_address.to_bytes()))
-    }
-
-    #[cfg(not(any(feature = "native", feature = "signer")))]
-    fn sapling_receiver_bytes(&self, _seed: &[u8], _account: u32) -> NozyResult<Option<[u8; 43]>> {
-        Ok(None)
-    }
-
     fn create_unified_address(
         &self,
         orchard_address: OrchardAddress,
-        sapling_payment_address: Option<&[u8; 43]>,
         network: NetworkType,
     ) -> NozyResult<String> {
-        // Phase 3: Orchard + Sapling unified addresses (ZIP-316). Sapling is quiet
-        // legacy compatibility so older wallets can pay this UA; scan (Phase 2) can
-        // show those deposits. Prefer Orchard when sending.
+        // ZIP 219: new addresses omit the Sapling receiver. ZIP 316 revision 2
+        // encodes that Orchard-only address as `zu` / `zutest` / `zuregtest`.
+        // Existing `u1` / `utest1` addresses still decode and can be paid.
         let orchard_raw = orchard_address.to_raw_address_bytes();
-        let mut items = vec![Receiver::Orchard(orchard_raw)];
-        if let Some(sapling_raw) = sapling_payment_address {
-            items.push(Receiver::Sapling(*sapling_raw));
-        }
-        let ua = UnifiedAddress::try_from_items(items).map_err(|e| {
+        let items = vec![Uitem::Data(Receiver::Orchard(orchard_raw))];
+        let ua = UnifiedAddress::try_from_items(Revision::R2, items).map_err(|e| {
             NozyError::InvalidOperation(format!("Failed to create Unified Address: {:?}", e))
         })?;
-        Ok(ua.encode(&network))
+        Ok(ua.encode(&crate::address_network::to_address_network(network)))
     }
 
     pub fn get_master_key(&self, password: &str) -> NozyResult<XPrv> {
@@ -556,7 +534,7 @@ impl HDWallet {
     ) -> NozyResult<orchard::keys::IncomingViewingKey> {
         use zcash_address::unified::{Address as UnifiedAddress, Container, Encoding};
 
-        let (_network, ua) = UnifiedAddress::decode(address)
+        let (_network, _revision, ua) = UnifiedAddress::decode(address)
             .map_err(|e| NozyError::AddressParsing(format!("Invalid address: {}", e)))?;
 
         let mut orchard_receiver = None;
@@ -748,8 +726,8 @@ mod tests {
             .generate_orchard_address(1, 0, NetworkType::Main)
             .expect("account 1");
         assert_ne!(first, second);
-        assert!(first.starts_with("u1"));
-        assert!(second.starts_with("u1"));
+        assert!(first.starts_with("zu1"), "{first}");
+        assert!(second.starts_with("zu1"), "{second}");
     }
 
     #[test]

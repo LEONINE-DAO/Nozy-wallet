@@ -53,8 +53,11 @@ pub struct LwdSyncToTipRequest {
 }
 
 fn lwd_url(o: Option<String>) -> String {
-    o.or_else(|| std::env::var("LIGHTWALLETD_GRPC").ok())
-        .unwrap_or_else(|| "http://127.0.0.1:9067".to_string())
+    if let Some(url) = o.filter(|url| !url.trim().is_empty()) {
+        return url;
+    }
+    let network = nozy::load_config().network;
+    nozy::sync_status::resolve_lightwalletd_url_for_network(&network)
 }
 
 fn zeaking_err(e: zeaking::ZeakingError) -> TauriError {

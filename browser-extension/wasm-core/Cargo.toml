@@ -27,7 +27,7 @@ bip39 = "2.1"
 # Aligned to root nozy / NU6.3 Ironwood librustzcash pins.
 orchard = { version = "0.15.0-pre.1", default-features = false, features = ["circuit", "std"] }
 zcash_protocol = { path = "../../third_party/zcash_protocol" }
-zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
+zcash_address = "0.14.1"
 zcash_note_encryption = "0.4.1"
 zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba", default-features = false, features = ["std", "circuits"] }
 zip32 = "0.2.1"
@@ -39,7 +39,6 @@ incrementalmerkletree = { version = "0.8.2", default-features = false, features 
 
 # Ironwood (NU6.3) pre-release — match root nozy pins (wasm-core is outside the workspace).
 [patch.crates-io]
-zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
 zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
 zcash_protocol = { path = "../../third_party/zcash_protocol" }
 zcash_transparent = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }

@@ -277,10 +277,11 @@ impl OrchardTransactionBuilder {
     ) -> NozyResult<OrchardBuiltSpend> {
         println!("Building Orchard transaction...");
 
-        let (network_type, recipient_decoded) =
+        let (network_type, _, recipient_decoded) =
             zcash_address::unified::Address::decode(recipient_address).map_err(|e| {
                 NozyError::InvalidOperation(format!("Invalid recipient address: {}", e))
             })?;
+        let network_type = crate::address_network::from_address_network(network_type);
 
         let spendable_note =
             select_single_spend_note(spendable_notes, amount_zatoshis, fee_zatoshis)?;

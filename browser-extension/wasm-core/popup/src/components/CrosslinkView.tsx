@@ -905,7 +905,7 @@ export function CrosslinkView() {
                       baseUrl: prefs.baseUrl
                     });
                     const got = addr.address?.trim() ?? "";
-                    if (got.startsWith("u1") && !got.startsWith("utest")) {
+                    if (got.startsWith("zu1") || (got.startsWith("u1") && !got.startsWith("utest"))) {
                       address = got;
                       setPayoutAddress(got);
                     }

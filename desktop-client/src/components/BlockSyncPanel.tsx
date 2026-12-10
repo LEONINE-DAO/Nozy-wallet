@@ -52,6 +52,15 @@ function syncSummary(
         gap,
       };
     }
+    if ((status.witness_notes_missing ?? 0) > 0) {
+      return {
+        headline: `Scan at tip · rebuilding ${status.witness_notes_missing} witnesses`,
+        detail: "The chain scan is caught up. These notes have no witness yet.",
+        tone: "syncing",
+        progress: null,
+        gap,
+      };
+    }
     if (!status.witness_fresh_for_send) {
       return {
         headline: `Scan at tip · witnesses ${status.witness_lag_blocks.toLocaleString()} behind`,
@@ -107,6 +116,16 @@ function syncSummary(
         ? `Sync paused · ${gap.toLocaleString()} blocks behind`
         : `${gap.toLocaleString()} block${gap === 1 ? "" : "s"} behind · not syncing`,
       detail: `Scanned ${formatHeight(last)} of tip ${formatHeight(tip)}`,
+      tone: "warn",
+      progress: null,
+      gap,
+    };
+  }
+
+  if ((status.witness_notes_missing ?? 0) > 0) {
+    return {
+      headline: `Scan at tip · ${status.witness_notes_missing} notes need witnesses`,
+      detail: "Not a block gap. Sync rebuilds those witnesses from the note’s block.",
       tone: "warn",
       progress: null,
       gap,

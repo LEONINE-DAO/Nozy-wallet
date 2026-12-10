@@ -100,7 +100,10 @@ async fn test_address_generation() {
             .generate_orchard_address(0, i, network)
             .expect("Failed to generate address");
 
-        assert!(address.starts_with("u1") || address.starts_with("utest1"));
+        assert!(
+            address.starts_with("zutest1"),
+            "revision 2 testnet address, got {address}"
+        );
         assert!(address.len() > 50);
     }
 }

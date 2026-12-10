@@ -110,13 +110,19 @@ export function NetworkSettings({ onBack }: NetworkSettingsProps) {
                   : "bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-200"
               }`}
             >
-              {network === "testnet" ? "Testnet (Ironwood)" : "Mainnet"}
+              {network === "testnet"
+                ? url.includes("nu8.valargroup.dev")
+                  ? "NU8 testnet"
+                  : "Testnet"
+                : "Mainnet"}
             </span>
           </div>
           {network === "testnet" && (
             <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800/50 rounded-xl px-3 py-2">
-              Testnet wallets use port <strong>18232</strong>, not 8232. Switch network in
-              Settings → Wallets & Accounts if this still shows mainnet.
+              NU8 testnet uses{" "}
+              <strong>http://nu8.valargroup.dev:18232</strong> and compact sync at{" "}
+              <strong>https://nu8.valargroup.dev:443</strong>. Port 18232 is the testnet RPC
+              port. Switch network in Settings → Wallets & Accounts if this still shows mainnet.
             </p>
           )}
           <Input
@@ -124,7 +130,9 @@ export function NetworkSettings({ onBack }: NetworkSettingsProps) {
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder={
-              network === "testnet" ? "http://127.0.0.1:18232" : "http://127.0.0.1:8232"
+              network === "testnet"
+                ? "http://nu8.valargroup.dev:18232"
+                : "http://127.0.0.1:8232"
             }
             disabled={isLoading}
           />
@@ -133,10 +141,12 @@ export function NetworkSettings({ onBack }: NetworkSettingsProps) {
             <span>
               {network === "testnet" ? (
                 <>
-                  Local testnet:{" "}
-                  <code className="bg-black/5 dark:bg-white/10 px-1 rounded">http://127.0.0.1:18232</code>. WSL
-                  node: use the WSL IP, e.g.{" "}
-                  <code className="bg-black/5 dark:bg-white/10 px-1 rounded">http://172.x.x.x:18232</code>.
+                  NU8 fork:{" "}
+                  <code className="bg-black/5 dark:bg-white/10 px-1 rounded">
+                    http://nu8.valargroup.dev:18232
+                  </code>
+                  . Local testnet stays{" "}
+                  <code className="bg-black/5 dark:bg-white/10 px-1 rounded">http://127.0.0.1:18232</code>.
                 </>
               ) : (
                 <>

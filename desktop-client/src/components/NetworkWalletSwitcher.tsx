@@ -10,7 +10,7 @@ import { textareaClassName } from "./Textarea";
 import { cn } from "../lib/cn";
 
 const MAINNET_RPC = "http://127.0.0.1:8232";
-const TESTNET_RPC = "http://127.0.0.1:18232";
+const NU8_TESTNET_RPC = "http://nu8.valargroup.dev:18232";
 
 const fieldClass =
   "mt-1 w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50";
@@ -27,8 +27,8 @@ export function NetworkWalletSwitcher() {
   const [busy, setBusy] = useState(false);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
   const [mainnetRpc, setMainnetRpc] = useState(MAINNET_RPC);
-  const [testnetRpc, setTestnetRpc] = useState(TESTNET_RPC);
-  const [testnetName, setTestnetName] = useState("Ironwood Testnet");
+  const [testnetRpc, setTestnetRpc] = useState(NU8_TESTNET_RPC);
+  const [testnetName, setTestnetName] = useState("NU8 Testnet");
   const [testnetPassword, setTestnetPassword] = useState("");
   const [restoreMnemonic, setRestoreMnemonic] = useState("");
   const [createdMnemonic, setCreatedMnemonic] = useState<string | null>(null);
@@ -54,9 +54,14 @@ export function NetworkWalletSwitcher() {
           ""
       );
       const mainnetProfile = res.data.profiles.find((profile) => profile.network === "mainnet");
-      const testnetProfile = res.data.profiles.find((profile) => profile.network === "testnet");
+      const testnetProfile =
+        res.data.profiles.find(
+          (profile) =>
+            profile.network === "testnet" &&
+            (profile.zebra_url ?? "").includes("nu8.valargroup.dev")
+        ) ?? res.data.profiles.find((profile) => profile.network === "testnet");
       setMainnetRpc(mainnetProfile?.zebra_url ?? MAINNET_RPC);
-      setTestnetRpc(testnetProfile?.zebra_url ?? TESTNET_RPC);
+      setTestnetRpc(testnetProfile?.zebra_url ?? NU8_TESTNET_RPC);
     } catch (err) {
       toast.error(formatErrorForDisplay(err, "Could not load wallet network status."));
     } finally {
@@ -314,10 +319,11 @@ export function NetworkWalletSwitcher() {
         </div>
 
         <div className="rounded-2xl border border-amber-200 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/30 p-4">
-          <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Add Ironwood Testnet Wallet</p>
+          <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Add NU8 Testnet Wallet</p>
           <p className="mt-1 text-xs leading-5 text-gray-600 dark:text-gray-300">
-            Leave the mnemonic blank to create a new testnet wallet, or paste an existing testnet
-            recovery phrase to restore it.
+            New testnet wallets use the NU8 fork at {NU8_TESTNET_RPC}. Leave the mnemonic blank
+            to create one, or paste an existing testnet recovery phrase to restore it. A local
+            node can replace that RPC URL.
           </p>
           <div className="mt-3 grid gap-3">
             <input

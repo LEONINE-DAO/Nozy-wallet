@@ -17,6 +17,7 @@ pub mod signing;
 pub mod status;
 pub mod sync;
 pub mod transaction;
+pub mod transparent;
 pub mod vote;
 pub mod wallet;
 
@@ -39,5 +40,6 @@ pub use signing::*;
 pub use status::*;
 pub use sync::*;
 pub use transaction::*;
+pub use transparent::*;
 pub use vote::*;
 pub use wallet::*;

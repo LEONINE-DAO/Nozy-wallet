@@ -966,7 +966,7 @@ mod tests {
         )
         .expect("ua");
         assert!(
-            ua.address.starts_with("u1") || ua.address.starts_with("utest1"),
+            nozy::input_validation::is_unified_address_prefix(&ua.address),
             "got {}",
             ua.address
         );

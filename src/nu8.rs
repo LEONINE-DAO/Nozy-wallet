@@ -28,6 +28,10 @@ const TESTNET_PREVIOUS_ACTIVATION: u32 = 4_134_000;
 /// same host when `LIGHTWALLETD_GRPC` is unset.
 pub const NU8_TESTNET_FORK_LWD: &str = "https://nu8.valargroup.dev:443";
 
+/// JSON-RPC for the same NU8 testnet fork. Desktop testnet wallets use this
+/// unless the operator types a different URL.
+pub const NU8_TESTNET_FORK_RPC: &str = "http://nu8.valargroup.dev:18232";
+
 const SESSION_TTL: Duration = Duration::from_secs(10 * 60);
 const MISS_TTL: Duration = Duration::from_secs(60);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
