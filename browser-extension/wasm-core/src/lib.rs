@@ -32,6 +32,36 @@ impl Parameters for IronwoodAwareMainNetwork {
     }
 }
 
+/// Spend parameters for the chain the witness came from.
+///
+/// Mainnet keeps the Ironwood and NU7 heights this builder already used.
+/// NU8 comes from the activation height the connected node reported.
+#[derive(Clone, Copy, Debug)]
+struct SpendNetwork {
+    testnet: bool,
+}
+
+impl Parameters for SpendNetwork {
+    fn network_type(&self) -> NetworkType {
+        if self.testnet {
+            NetworkType::Test
+        } else {
+            NetworkType::Main
+        }
+    }
+
+    fn activation_height(&self, nu: NetworkUpgrade) -> Option<BlockHeight> {
+        if nu == NetworkUpgrade::Nu8 {
+            return nozy::nu8::session_activation_height(self.testnet);
+        }
+        if self.testnet {
+            zcash_protocol::consensus::TestNetwork.activation_height(nu)
+        } else {
+            IronwoodAwareMainNetwork.activation_height(nu)
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct OrchardActionInput {
     pub nullifier: Vec<u8>,
@@ -1124,7 +1154,22 @@ pub fn build_orchard_v5_tx_from_note(
         }
     };
 
-    let tx_builder = TxBuilder::new(IronwoodAwareMainNetwork, target_height_bh, build_config);
+    if let Some(height) = witnesses
+        .first()
+        .and_then(|witness| witness.get("nu8_activation_height"))
+        .and_then(|value| value.as_u64())
+    {
+        if let Ok(height) = u32::try_from(height) {
+            let _ = nozy::nu8::note_reported_activation(!fee_mainnet, height);
+        }
+    }
+    let tx_builder = TxBuilder::new(
+        SpendNetwork {
+            testnet: !fee_mainnet,
+        },
+        target_height_bh,
+        build_config,
+    );
     let transparent_signing_set = TransparentSigningSet::new();
     let sapling_extsks: &[sapling::zip32::ExtendedSpendingKey] = &[];
 

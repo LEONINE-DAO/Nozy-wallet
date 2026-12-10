@@ -733,7 +733,8 @@ async function _inlineProveTransaction(params) {
     fee_block_height: feeBlock.minedBlockHeight,
     fee_mainnet: feeBlock.mainnet,
     marginal_fee: feeBlock.marginalFee || 0,
-    pay_for_inclusion: payForInclusion
+    pay_for_inclusion: payForInclusion,
+    nu8_activation_height: feeBlock.nu8ActivationHeight
   });
   let witnessesReady = false;
   if (scanState?.trackerState) {
@@ -1644,15 +1645,26 @@ function isNozyPublicSyncUrl(url) {
   return endpointHost(url) === "lwd.nozywallet.org";
 }
 
+/** Public NU8 testnet fork. Not a mainnet server. */
+function isNu8ForkHost(host) {
+  return host === "nu8.valargroup.dev";
+}
+
 /**
  * One-shot node connect for extension onboarding.
  * @param {{ url?: string, tryCompanion?: boolean }} [opts]
  */
 async function connectZebradRpc(opts = {}) {
   const explicitUrl = String(opts?.url ?? "").trim();
-  if (explicitUrl && !isNozyPublicSyncUrl(explicitUrl) && !isLocalNodeHost(endpointHost(explicitUrl))) {
+  const explicitHost = endpointHost(explicitUrl);
+  if (
+    explicitUrl &&
+    !isNozyPublicSyncUrl(explicitUrl) &&
+    !isLocalNodeHost(explicitHost) &&
+    !isNu8ForkHost(explicitHost)
+  ) {
     throw new Error(
-      "Only a local node or the Nozy server (lwd.nozywallet.org) can be used. Other servers, including zec.rocks, are not allowed."
+      "Only a local node, the Nozy server (lwd.nozywallet.org), or the NU8 testnet fork (nu8.valargroup.dev) can be used. Other servers, including zec.rocks, are not allowed."
     );
   }
   if (explicitUrl && isNozyPublicSyncUrl(explicitUrl)) {

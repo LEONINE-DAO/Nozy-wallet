@@ -4,6 +4,7 @@ import {
   insufficientFundsMessage,
   mandatoryOrchardFeeZats,
   MANDATORY_ORCHARD_FEE_FALLBACK_ZATS,
+  nu8ActivationFromChainInfo,
   payForInclusionRequested,
   rpcFallbackWithRequester,
   selectNotesForSpend
@@ -107,6 +108,24 @@ test("mandatoryOrchardFeeZats prefers the getstandardfee quote", () => {
   assert.equal(
     mandatoryOrchardFeeZats(wasm, "", { mainnet: true, minedBlockHeight: 10, marginalFee: 1000 }),
     20_000
+  );
+});
+
+test("nu8ActivationFromChainInfo uses the activation height, not the tip", () => {
+  assert.equal(
+    nu8ActivationFromChainInfo({
+      blocks: 4_721_000,
+      upgrades: {
+        NU8: { name: "NU8", activationheight: 4_720_144, status: "active" }
+      }
+    }),
+    4_720_144
+  );
+  assert.equal(
+    nu8ActivationFromChainInfo({
+      upgrades: { Nu7: { name: "Nu7", activationheight: 3_543_405, status: "active" } }
+    }),
+    null
   );
 });
 

@@ -8,7 +8,9 @@
 //! in memory for this process only.
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+#[cfg(feature = "native")]
+use std::time::Duration;
+use std::time::Instant;
 
 use zcash_protocol::consensus::{
     BlockHeight, NetworkType, NetworkUpgrade, Parameters, TEST_NETWORK,
@@ -32,8 +34,11 @@ pub const NU8_TESTNET_FORK_LWD: &str = "https://nu8.valargroup.dev:443";
 /// unless the operator types a different URL.
 pub const NU8_TESTNET_FORK_RPC: &str = "http://nu8.valargroup.dev:18232";
 
+#[cfg(feature = "native")]
 const SESSION_TTL: Duration = Duration::from_secs(10 * 60);
+#[cfg(feature = "native")]
 const MISS_TTL: Duration = Duration::from_secs(60);
+#[cfg(feature = "native")]
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,8 +102,26 @@ pub fn session_activation_height(testnet: bool) -> Option<BlockHeight> {
     height.map(BlockHeight::from_u32)
 }
 
+/// Remember an activation height the connected node already reported.
+///
+/// Heights at or below the previous upgrade are ignored. The wallet then
+/// stamps spends at or after this height with the NU8 branch id.
+pub fn note_reported_activation(testnet: bool, height: u32) -> bool {
+    let floor = if testnet {
+        TESTNET_PREVIOUS_ACTIVATION
+    } else {
+        MAINNET_PREVIOUS_ACTIVATION
+    };
+    if height <= floor {
+        return false;
+    }
+    store_height(testnet, Some(height));
+    true
+}
+
 /// Read NU8 from the lightwalletd servers this wallet already uses, then remember
 /// the height until the next spend.
+#[cfg(feature = "native")]
 pub async fn prepare_nu8_for(network: NetworkType) {
     let testnet = match network {
         NetworkType::Main => false,
@@ -194,6 +217,7 @@ fn parse_branch_id(raw: &str) -> Option<u32> {
     u32::from_str_radix(hex, 16).ok()
 }
 
+#[cfg(feature = "native")]
 fn session_is_fresh(testnet: bool) -> bool {
     let session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     let (fetched, height) = if testnet {
@@ -209,6 +233,7 @@ fn session_is_fresh(testnet: bool) -> bool {
     fetched.is_some_and(|at| at.elapsed() < ttl)
 }
 
+#[cfg(feature = "native")]
 fn mark_fetched(testnet: bool) {
     let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     let now = Some(Instant::now());
@@ -231,6 +256,7 @@ fn store_height(testnet: bool, height: Option<u32>) {
     }
 }
 
+#[cfg(feature = "native")]
 fn candidate_urls(testnet: bool) -> Vec<String> {
     let mut urls = Vec::new();
     if let Ok(extra) = std::env::var("NOZY_NU8_LWD") {
@@ -262,6 +288,7 @@ fn candidate_urls(testnet: bool) -> Vec<String> {
     urls
 }
 
+#[cfg(feature = "native")]
 fn push_unique(urls: &mut Vec<String>, raw: &str) {
     let url = raw.trim().trim_end_matches('/').to_string();
     if url.is_empty() {
@@ -276,12 +303,14 @@ fn push_unique(urls: &mut Vec<String>, raw: &str) {
     urls.push(url);
 }
 
+#[cfg(feature = "native")]
 async fn fetch_reports(testnet: bool) -> Vec<LwdNu8Report> {
     let urls = candidate_urls(testnet);
     let fetched = futures::future::join_all(urls.iter().map(|url| fetch_one(url))).await;
     fetched.into_iter().flatten().collect()
 }
 
+#[cfg(feature = "native")]
 async fn fetch_one(url: &str) -> Option<LwdNu8Report> {
     use zeaking::lwd::proto::Empty;
 
@@ -319,6 +348,23 @@ mod tests {
             consensus_branch_id: branch.to_string(),
             block_height: tip,
         }
+    }
+
+    #[test]
+    fn a_reported_height_at_the_previous_upgrade_is_ignored() {
+        assert!(!note_reported_activation(
+            false,
+            MAINNET_PREVIOUS_ACTIVATION
+        ));
+        assert!(note_reported_activation(
+            true,
+            TESTNET_PREVIOUS_ACTIVATION + 1
+        ));
+        assert_eq!(
+            session_activation_height(true),
+            Some(BlockHeight::from_u32(TESTNET_PREVIOUS_ACTIVATION + 1))
+        );
+        store_height(true, None);
     }
 
     #[test]

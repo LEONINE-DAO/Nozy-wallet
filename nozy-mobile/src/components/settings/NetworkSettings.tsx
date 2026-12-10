@@ -15,6 +15,7 @@ import { ONDEVICE_LWD_URL_KEY } from "./OnDeviceWalletSettings";
 import {
   type NodeConnectionMode,
   defaultHostedLwdUrl,
+  NU8_TESTNET_FORK_LWD_URL,
   defaultLocalZebraUrl,
   defaultPublicZebraUrl,
   inferNodeConnectionMode,
@@ -238,7 +239,7 @@ export function NetworkSettings({ onBack }: Props) {
           <Text style={styles.title}>Network & node</Text>
           <Text style={styles.subtitle}>
             This phone syncs from the Nozy server or from a node on your home
-            network.
+            network. NU8 testnet is a separate fork. Those coins have no value.
           </Text>
           <Card>
             <Input
@@ -248,6 +249,11 @@ export function NetworkSettings({ onBack }: Props) {
               autoCapitalize="none"
               autoCorrect={false}
               placeholder={defaultHostedLwdUrl()}
+            />
+            <Button
+              label="NU8 testnet"
+              variant="secondary"
+              onPress={() => setLwdUrl(NU8_TESTNET_FORK_LWD_URL)}
             />
             <Button
               label="Save & test"

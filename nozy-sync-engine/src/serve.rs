@@ -170,7 +170,7 @@ impl CompactTxStreamer for ServeState {
             taddr_support: false,
             chain_name: node.chain.clone(),
             sapling_activation_height: 0,
-            consensus_branch_id: String::new(),
+            consensus_branch_id: node.consensus_branch_id.clone(),
             block_height: indexed,
             git_commit: String::new(),
             branch: String::new(),
@@ -180,8 +180,8 @@ impl CompactTxStreamer for ServeState {
             zcashd_build: node.build.clone(),
             zcashd_subversion: format!("{} {}", self.node_kind, node.subversion),
             donation_address: String::new(),
-            upgrade_name: String::new(),
-            upgrade_height: 0,
+            upgrade_name: node.upgrade_name.clone(),
+            upgrade_height: node.upgrade_height,
         }))
     }
 

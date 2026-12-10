@@ -2,6 +2,8 @@
 
 export const DEFAULT_RPC = "http://127.0.0.1:8232";
 export const DEFAULT_TESTNET_RPC = "http://127.0.0.1:18232";
+/** Public NU8 testnet fork JSON-RPC. Coins here have no value. Not a mainnet default. */
+export const NU8_TESTNET_FORK_RPC = "http://nu8.valargroup.dev:18232";
 
 /** Nozy public compact-sync LWD — keys stay on the device (same model as zec.rocks). */
 export const PUBLIC_LWD_URL = "https://lwd.nozywallet.org:443";
@@ -9,12 +11,13 @@ export const PUBLIC_LWD_URL = "https://lwd.nozywallet.org:443";
 /** Org status probe (HTTPS JSON) — confirms public LWD / Zebrad health without gRPC from the browser. */
 export const PUBLIC_NODE_STATUS_URL = "https://nozywallet.org/status.json";
 
-export type NodeSetupMode = "auto" | "local" | "wsl" | "remote" | "public";
+export type NodeSetupMode = "auto" | "local" | "wsl" | "remote" | "public" | "nu8";
 
-/** Load-page chips: local discovery vs NozyWallet compact sync. */
+/** Load-page chips: local discovery, NozyWallet compact sync, or the NU8 testnet fork. */
 export const NODE_SETUP_MODES: Array<{ id: NodeSetupMode; label: string }> = [
   { id: "local", label: "Local node" },
-  { id: "public", label: "NozyWallet" }
+  { id: "public", label: "NozyWallet" },
+  { id: "nu8", label: "NU8 testnet" }
 ];
 
 export function isPublicLwdUrl(url: string): boolean {
@@ -48,6 +51,12 @@ export function setupHelp(mode: NodeSetupMode): string[] {
         "Your seed stays in this extension — keys never leave this device.",
         "Click Connect when you are ready."
       ];
+    case "nu8":
+      return [
+        "This connects to the public NU8 testnet fork. Those coins have no value.",
+        "Mainnet ZEC stays on Local node or NozyWallet.",
+        "Click Connect when you are ready."
+      ];
     case "local":
     default:
       return [
@@ -61,6 +70,9 @@ export function setupHelp(mode: NodeSetupMode): string[] {
 export function connectFailureHint(mode: NodeSetupMode): string {
   if (mode === "public") {
     return "NozyWallet sync could not reach lwd.nozywallet.org. Check https://nozywallet.org/status.json and try again.";
+  }
+  if (mode === "nu8") {
+    return "Could not reach the NU8 testnet fork at nu8.valargroup.dev. Mainnet is unchanged.";
   }
   return "Is a local node running? Or pick NozyWallet to sync without one.";
 }

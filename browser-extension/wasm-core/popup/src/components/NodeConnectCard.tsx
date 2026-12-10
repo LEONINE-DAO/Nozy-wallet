@@ -3,6 +3,7 @@ import { extensionApi } from "../lib/extensionApi";
 import {
   DEFAULT_RPC,
   NODE_SETUP_MODES,
+  NU8_TESTNET_FORK_RPC,
   PUBLIC_LWD_URL,
   connectFailureHint,
   setupHelp,
@@ -252,6 +253,20 @@ export function NodeConnectCard({
         await connectPublic();
         return;
       }
+      if (mode === "nu8") {
+        const res = await extensionApi.rpcConnect({
+          url: NU8_TESTNET_FORK_RPC,
+          tryCompanion: false
+        });
+        applySuccess(
+          res.rpcEndpoint,
+          res.blockCount,
+          formatSuccessMessage(res.rpcEndpoint, res.blockCount, res.source),
+          res.source,
+          "zebrad"
+        );
+        return;
+      }
       // Local node: discover Zebrad / Zakura / Crosslink on this machine.
       const res = await extensionApi.rpcConnect({ tryCompanion: true });
       applySuccess(
@@ -307,6 +322,7 @@ export function NodeConnectCard({
               setMode(m.id);
               if (m.id === "local") setCustomUrl(DEFAULT_RPC);
               if (m.id === "public") setCustomUrl(PUBLIC_LWD_URL);
+              if (m.id === "nu8") setCustomUrl(NU8_TESTNET_FORK_RPC);
             }}
             className="rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors"
             style={

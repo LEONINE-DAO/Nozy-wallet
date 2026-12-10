@@ -42,6 +42,9 @@ export function defaultHostedApiUrl(): string {
 /** Nozy public compact-sync server. Keys stay on the device. Same value in the extension. */
 export const NOZY_PUBLIC_LWD_URL = "https://lwd.nozywallet.org:443";
 
+/** Public NU8 testnet fork. Coins here have no value. Not the mainnet default. */
+export const NU8_TESTNET_FORK_LWD_URL = "https://nu8.valargroup.dev:443";
+
 export function defaultHostedLwdUrl(): string {
   return NOZY_PUBLIC_LWD_URL;
 }
@@ -53,13 +56,17 @@ function isNozySyncHost(host: string): boolean {
   return host === "lwd.nozywallet.org";
 }
 
+function isNu8ForkHost(host: string): boolean {
+  return host === "nu8.valargroup.dev";
+}
+
 /** Why this compact-sync URL cannot be used. Local nodes and the Nozy server are allowed. */
 export function syncServerBlockReason(url: string): string | null {
   const trimmed = url.trim();
   if (!trimmed) return null;
   const host = hostFromUrl(trimmed);
   if (!host) return "That address is not a valid server URL.";
-  if (isPrivateLanHost(host) || isNozySyncHost(host)) return null;
+  if (isPrivateLanHost(host) || isNozySyncHost(host) || isNu8ForkHost(host)) return null;
   return FOREIGN_SERVER_MESSAGE;
 }
 
