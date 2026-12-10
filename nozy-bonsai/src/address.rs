@@ -1,44 +1,37 @@
-//! One external Bonsai receiver at account 0, index 0.
+//! One external Bonsai receiver. Index 0 is the faucet receiver.
 
+use crate::error::BonsaiError;
+use crate::fork::ForkAt;
 use secrecy::SecretVec;
-use thiserror::Error;
 use transparent::pq::{single_key, ParameterSet};
-use zakura_pq_keys::{PqKeyIndex, PqKeyPolicy, PqSigner, SeedPqSigner};
+use zakura_pq_keys::{PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqSigner, SeedPqSigner};
 use zcash_address::unified::PqScheme;
 use zcash_keys::address::UnifiedAddress;
-use zcash_protocol::consensus::{BlockHeight, NetworkType, NetworkUpgrade, Parameters};
+use zcash_protocol::consensus::{BlockHeight, NetworkType};
 use zip32::AccountId;
 
-#[derive(Debug, Error)]
-pub enum BonsaiError {
-    #[error("a Bonsai seed is 32 bytes")]
-    SeedLength,
-    #[error("Bonsai key derivation failed: {0}")]
-    Signer(String),
-    #[error("Bonsai commitment failed")]
-    Commitment,
-}
-
-#[derive(Clone)]
-struct ForkAt {
-    nu8_height: u32,
-}
-
-impl Parameters for ForkAt {
-    fn network_type(&self) -> NetworkType {
-        NetworkType::Test
-    }
-
-    fn activation_height(&self, upgrade: NetworkUpgrade) -> Option<BlockHeight> {
-        match upgrade {
-            NetworkUpgrade::Nu8 => Some(BlockHeight::from_u32(self.nu8_height)),
-            _ => Some(BlockHeight::from_u32(1)),
-        }
-    }
+pub(crate) struct Derived {
+    pub(crate) origin: PqKeyOrigin,
+    pub(crate) public_key: [u8; zakura_pq_keys::PQ_PUBLIC_KEY_BYTES],
+    pub(crate) commitment: [u8; 32],
+    pub(crate) address: String,
 }
 
 /// `tutest1` for this throwaway seed at the NU8 height the caller just learned.
 pub fn receive_address(seed: &[u8], nu8_height: u32) -> Result<String, BonsaiError> {
+    Ok(external_key(seed, nu8_height, 0)?.address)
+}
+
+/// The format-0 commitment inside that `tutest1`.
+pub fn receive_commitment(seed: &[u8], nu8_height: u32) -> Result<[u8; 32], BonsaiError> {
+    Ok(external_key(seed, nu8_height, 0)?.commitment)
+}
+
+pub(crate) fn external_key(
+    seed: &[u8],
+    nu8_height: u32,
+    index: u32,
+) -> Result<Derived, BonsaiError> {
     if seed.len() != 32 {
         return Err(BonsaiError::SeedLength);
     }
@@ -47,23 +40,28 @@ pub fn receive_address(seed: &[u8], nu8_height: u32) -> Result<String, BonsaiErr
     let target = BlockHeight::from_u32(nu8_height);
     let mut signer = SeedPqSigner::new(&secret, &params, target)
         .map_err(|err| BonsaiError::Signer(err.to_string()))?;
-    let end = PqKeyIndex::new(1).ok_or_else(|| BonsaiError::Signer("index 1".into()))?;
+    let start = PqKeyIndex::new(index).ok_or_else(|| BonsaiError::Signer("index".into()))?;
+    let end = PqKeyIndex::new(index.saturating_add(1))
+        .ok_or_else(|| BonsaiError::Signer("index".into()))?;
+    if end == start {
+        return Err(BonsaiError::Signer("index".into()));
+    }
     let keys = signer
-        .keygen_public(
-            AccountId::ZERO,
-            PqKeyPolicy::first_slice(),
-            PqKeyIndex::ZERO..end,
-        )
+        .keygen_public(AccountId::ZERO, PqKeyPolicy::first_slice(), start..end)
         .map_err(|err| BonsaiError::Signer(err.to_string()))?;
-    let public_key = &keys
+    let record = keys
         .first()
-        .ok_or_else(|| BonsaiError::Signer("no key".into()))?
-        .public_key;
-    let commitment = single_key::commitment(ParameterSet::Bonsai, public_key)
+        .ok_or_else(|| BonsaiError::Signer("no key".into()))?;
+    let commitment = single_key::commitment(ParameterSet::Bonsai, &record.public_key)
         .map_err(|_| BonsaiError::Commitment)?;
     let unified =
         UnifiedAddress::from_pq_transparent_receiver(PqScheme::Bonsai, commitment, None, None);
-    Ok(unified.to_zcash_address(NetworkType::Test).to_string())
+    Ok(Derived {
+        origin: record.origin,
+        public_key: record.public_key,
+        commitment,
+        address: unified.to_zcash_address(NetworkType::Test).to_string(),
+    })
 }
 
 #[cfg(test)]

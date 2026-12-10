@@ -19,6 +19,10 @@ cargo run --manifest-path nozy-bonsai/Cargo.toml -- manifest
 # 64 hex characters. The tool does not print them.
 $env:NOZY_BONSAI_SEED_HEX = "<64 hex chars>"
 cargo run --manifest-path nozy-bonsai/Cargo.toml -- address
+cargo run --manifest-path nozy-bonsai/Cargo.toml -- faucet
+cargo run --manifest-path nozy-bonsai/Cargo.toml -- spend <faucet-txid>
 ```
 
-What this crate does not do yet: build or spend a ZIP 248 v7 transaction, shield a Bonsai coin into Ironwood, or put the address on the desktop, extension, or mobile.
+`faucet` asks the live faucet to pay index 0. `spend` waits until that coin has 6 confirmations, then pays index 1 of the same throwaway seed with a ZIP 248 v7 signature and broadcasts it.
+
+What this crate does not do yet: shield a Bonsai coin into Ironwood, or put the address on the desktop, extension, or mobile.

@@ -10,7 +10,16 @@
 //! that holds real funds.
 
 mod address;
+mod error;
+mod faucet;
+mod fork;
 mod manifest;
+mod rpc;
+mod spend;
 
-pub use address::{receive_address, BonsaiError};
+pub use address::{receive_address, receive_commitment};
+pub use error::BonsaiError;
+pub use faucet::{parse_grant, request_grant, FaucetGrant};
 pub use manifest::{parse_manifest, BonsaiNetwork, MANIFEST_URL};
+pub use rpc::{block_count, broadcast, raw_transaction, ChainTx, SPENDABLE_CONFIRMATIONS};
+pub use spend::{coin_paying, spend_coin, BonsaiCoin, SignedSpend};
