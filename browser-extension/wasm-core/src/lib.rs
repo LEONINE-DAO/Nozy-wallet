@@ -508,7 +508,7 @@ pub fn prove_orchard_transaction_dummy(
     use sha2::{Digest, Sha256};
     use zcash_address::unified::{Address as UnifiedAddress, Container, Encoding, Receiver};
 
-    let (_network, ua) = UnifiedAddress::decode(recipient_address)
+    let (_network, _, ua) = UnifiedAddress::decode(recipient_address)
         .map_err(|e| JsError::new(&format!("Invalid recipient address: {e}")))?;
 
     let mut orchard_receiver_raw = None;
@@ -635,7 +635,7 @@ pub fn prove_orchard_transaction_spend_from_note(
         ));
     }
 
-    let (_network, ua) = UnifiedAddress::decode(recipient_address)
+    let (_network, _, ua) = UnifiedAddress::decode(recipient_address)
         .map_err(|e| JsError::new(&format!("Invalid recipient address: {e}")))?;
 
     let mut orchard_receiver_raw: Option<[u8; 43]> = None;
@@ -1062,7 +1062,7 @@ pub fn build_orchard_v5_tx_from_note(
         })? as u32;
     let target_height_bh: BlockHeight = BlockHeight::from(target_height_u32);
 
-    let (_network, ua) = UnifiedAddress::decode(recipient_address)
+    let (_network, _, ua) = UnifiedAddress::decode(recipient_address)
         .map_err(|e| JsError::new(&format!("Invalid recipient address: {e}")))?;
 
     let mut orchard_receiver_raw: Option<[u8; 43]> = None;

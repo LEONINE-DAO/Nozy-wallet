@@ -2,7 +2,7 @@
 //!
 //! Decrypts LWD `CompactSaplingOutput`s with the wallet IVK, persists notes
 //! (including ZIP-212 `rseed` for later spends), and marks spends from compact
-//! nullifiers. Generated UAs include Sapling since Phase 3.
+//! nullifiers. New unified addresses omit the Sapling receiver (ZIP 219).
 
 use crate::error::{NozyError, NozyResult};
 use crate::paths::get_wallet_data_dir;

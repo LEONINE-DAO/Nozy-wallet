@@ -965,16 +965,19 @@ fn gift_unified_address(
     spending_key: &SpendingKey,
     network: zcash_protocol::consensus::NetworkType,
 ) -> NozyResult<String> {
-    use zcash_address::unified::{Address as UnifiedAddress, Encoding, Receiver};
+    use zcash_address::unified::{Address as UnifiedAddress, Encoding, Receiver, Revision, Uitem};
     let fvk = FullViewingKey::from(spending_key);
     let orchard_address = fvk.address_at(DiversifierIndex::from(0u32), Scope::External);
-    let ua = UnifiedAddress::try_from_items(vec![Receiver::Orchard(
-        orchard_address.to_raw_address_bytes(),
-    )])
+    let ua = UnifiedAddress::try_from_items(
+        Revision::R2,
+        vec![Uitem::Data(Receiver::Orchard(
+            orchard_address.to_raw_address_bytes(),
+        ))],
+    )
     .map_err(|e| {
         NozyError::InvalidOperation(format!("Failed to build gift-card address: {e:?}"))
     })?;
-    Ok(ua.encode(&network))
+    Ok(ua.encode(&crate::address_network::to_address_network(network)))
 }
 
 /// Claim code payload: version, spending key, scan-from height, checksum.
@@ -1082,7 +1085,7 @@ fn hashes_eq(a: &str, b: &str) -> bool {
 
 fn orchard_raw_from_ua(payment_address: &str) -> Option<[u8; 43]> {
     use zcash_address::unified::{Address as UnifiedAddress, Container, Encoding, Receiver};
-    let (_net, ua) = UnifiedAddress::decode(payment_address.trim()).ok()?;
+    let (_net, _, ua) = UnifiedAddress::decode(payment_address.trim()).ok()?;
     for receiver in ua.items() {
         if let Receiver::Orchard(raw) = receiver {
             return Some(raw);

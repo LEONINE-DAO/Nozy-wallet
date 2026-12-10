@@ -442,7 +442,7 @@ See docs/reference/ZK_COSMWASM_NYM_DEMO.md"
 
     #[command(
         about = "Zcash Shielded Assets on the dedicated ZSA testnet (not mainnet / not regular testnet)",
-        long_about = "Talks to https://zsa.methyl.cc. Addresses are uregtest1….\n\
+        long_about = "Talks to https://zsa.methyl.cc. New addresses are zuregtest1…. Existing uregtest1 addresses still work.\n\
 Issue/transfer need an isolated OrchardZSA crate (next slice) so Ironwood mainnet stays on the current orchard pin."
     )]
     Zsa {
@@ -828,7 +828,7 @@ pub enum ZsaCommand {
         )]
         lwd: Option<String>,
     },
-    #[command(about = "Print uregtest1 unified addresses for this wallet (ZSA testnet HRP)")]
+    #[command(about = "Print zuregtest1 unified addresses for this wallet (ZSA testnet HRP)")]
     Addresses {
         #[arg(
             long,
@@ -851,7 +851,11 @@ pub enum ZsaCommand {
     },
     #[command(about = "Transfer a custom shielded asset (OrchardZSA crate — next slice)")]
     Transfer {
-        #[arg(long, short = 'r', help = "Recipient uregtest1… unified address")]
+        #[arg(
+            long,
+            short = 'r',
+            help = "Recipient zuregtest1… or uregtest1… unified address"
+        )]
         recipient: String,
         #[arg(long, short = 'a', help = "Amount in integer asset units")]
         amount: u64,
@@ -1478,7 +1482,7 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
             }
 
             match zcash_address::unified::Address::decode(&actual_recipient) {
-                Ok((_, ua)) => {
+                Ok((_, _, ua)) => {
                     use zcash_address::unified::Container;
                     let mut has_orchard = false;
                     for item in ua.items() {
@@ -1488,7 +1492,7 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
                     }
                     if !has_orchard {
                         return Err(NozyError::AddressParsing(
-                            "Recipient must include an Orchard receiver (Orchard-only wallet)."
+                            "This address has no Orchard receiver. NU8 makes Sapling withdrawal-only, so Send will not pay a Sapling recipient."
                                 .to_string(),
                         ));
                     }

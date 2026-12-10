@@ -66,6 +66,19 @@ describe("classifyRecipientInput", () => {
     expect(r.kind).toBe("invalid");
   });
 
+  it("accepts a revision 2 unified address", () => {
+    const zu = "zu1" + "q".repeat(80);
+    expect(classifyRecipientInput(zu, "mainnet").kind).toBe("valid_address");
+  });
+
+  it("refuses a Sapling recipient", () => {
+    const r = classifyRecipientInput("zs1exampleaddress");
+    expect(r.kind).toBe("invalid");
+    if (r.kind === "invalid") {
+      expect(r.message).toMatch(/withdrawal-only/i);
+    }
+  });
+
   it("rejects testnet UA on mainnet", () => {
     const testUa = "utest1" + "b".repeat(72);
     const r = classifyRecipientInput(testUa, "mainnet");

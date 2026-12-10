@@ -17,6 +17,7 @@ use crate::shielded_pool::ShieldedPool;
 use crate::zebra_integration::ZebraClient;
 use async_trait::async_trait;
 use futures::future::join_all;
+use orchard::circuit::{OrchardCircuitVersion, ProvingKey};
 use orchard::keys::{FullViewingKey, SpendAuthorizingKey};
 use orchard::tree::{Anchor, MerklePath};
 use orchard::Address as OrchardAddress;
@@ -24,12 +25,25 @@ use pczt::roles::{
     creator::Creator, io_finalizer::IoFinalizer, prover::Prover, signer::Signer,
     tx_extractor::TransactionExtractor,
 };
+use std::sync::{Arc, OnceLock};
 use zcash_address::unified::{Container, Encoding};
 use zcash_primitives::transaction::builder::{BuildConfig, Builder};
 use zcash_primitives::transaction::fees::{transparent::InputSize, FeeRule};
 use zcash_protocol::consensus::{BlockHeight, NetworkType, Parameters};
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
+
+static IRONWOOD_PROVING_KEY: OnceLock<Arc<ProvingKey>> = OnceLock::new();
+
+fn ironwood_proving_key() -> &'static Arc<ProvingKey> {
+    IRONWOOD_PROVING_KEY
+        .get_or_init(|| Arc::new(ProvingKey::build(OrchardCircuitVersion::PostNu6_3)))
+}
+
+/// Eagerly build the global Ironwood Halo2 proving key (CPU-heavy; cached after first call).
+pub fn warm_ironwood_proving_key() {
+    let _ = ironwood_proving_key();
+}
 
 struct FixedSendFeeRule {
     fee: Zatoshis,
@@ -255,9 +269,10 @@ async fn build_single_ironwood_spend_inner(
     prepared: Option<(u32, Anchor, MerklePath)>,
 ) -> NozyResult<OrchardBuiltSpend> {
     let recipient_address = crate::input_validation::normalize_unified_address(recipient_address);
-    let (network_type, recipient_decoded) =
+    let (network_type, _, recipient_decoded) =
         zcash_address::unified::Address::decode(&recipient_address)
             .map_err(|e| NozyError::InvalidOperation(format!("Invalid recipient address: {e}")))?;
+    let network_type = crate::address_network::from_address_network(network_type);
     crate::nu8::prepare_nu8_for(network_type).await;
 
     let spend_note =
@@ -382,10 +397,9 @@ async fn build_single_ironwood_spend_inner(
             }
         };
 
-        let proving_key =
-            orchard::circuit::ProvingKey::build(orchard::circuit::OrchardCircuitVersion::PostNu6_3);
+        let proving_key = ironwood_proving_key();
         let pczt = Prover::new(pczt)
-            .create_ironwood_proof(&proving_key)
+            .create_ironwood_proof(proving_key.as_ref())
             .map_err(|e| NozyError::InvalidOperation(format!("create_ironwood_proof: {e:?}")))?
             .finish();
 
@@ -442,6 +456,10 @@ async fn build_single_ironwood_spend_inner(
 }
 
 /// Advance persisted Ironwood note witnesses through chain tip.
+///
+/// After catch-up, the witness root is checked against `z_gettreestate`. On mismatch the
+/// witness hex is cleared so a discovery-height rebuild can run instead of leaving a
+/// tip height that claims sync while the Merkle root is wrong.
 pub async fn refresh_ironwood_cached_witnesses_to_tip(
     zebra: &ZebraClient,
     notes: &mut [crate::notes::SerializableOrchardNote],
@@ -460,6 +478,16 @@ pub async fn refresh_ironwood_cached_witnesses_to_tip(
         }
         let stored_tip = note.ironwood_witness_tip_height.unwrap_or(0);
         if stored_tip >= chain_tip {
+            let bytes = hex::decode(witness_hex).map_err(|e| {
+                NozyError::InvalidOperation(format!("ironwood_incremental_witness_hex decode: {e}"))
+            })?;
+            let witness = ironwood_incremental_witness_from_bytes(&bytes)?;
+            let ts = zebra
+                .get_ironwood_tree_state(stored_tip.min(chain_tip))
+                .await?;
+            if !witness_root_matches_anchor(&witness, &ts.anchor) {
+                note.set_witness_for_pool(None, None);
+            }
             continue;
         }
         let bytes = hex::decode(witness_hex).map_err(|e| {
@@ -468,11 +496,72 @@ pub async fn refresh_ironwood_cached_witnesses_to_tip(
         let mut witness = ironwood_incremental_witness_from_bytes(&bytes)?;
         advance_ironwood_witness_from_zebra_blocks(&mut witness, zebra, stored_tip, chain_tip)
             .await?;
+        let ts = zebra.get_ironwood_tree_state(chain_tip).await?;
+        if !witness_root_matches_anchor(&witness, &ts.anchor) {
+            note.set_witness_for_pool(None, None);
+            continue;
+        }
         note.ironwood_incremental_witness_hex = Some(hex::encode(
             ironwood_incremental_witness_to_bytes(&witness)?,
         ));
         note.ironwood_witness_tip_height = Some(chain_tip);
         updated += 1;
+    }
+    Ok(updated)
+}
+
+/// Clear Ironwood witnesses and rebuild them from each note's discovery block, then
+/// catch up to `chain_tip` with a treestate check.
+///
+/// Multi-block `scan_notes` does not track witnesses (`start == end` only). Call this
+/// when persisted Ironwood hex is missing or known bad.
+pub async fn rebuild_ironwood_witnesses_from_discovery(
+    wallet: &crate::hd_wallet::HDWallet,
+    zebra: &ZebraClient,
+    notes: &mut Vec<crate::notes::SerializableOrchardNote>,
+    chain_tip: u32,
+) -> NozyResult<u32> {
+    use crate::notes::{merge_scanned_notes, NoteScanner};
+
+    let mut heights: Vec<u32> = notes
+        .iter()
+        .filter(|n| !n.spent && n.pool == ShieldedPool::Ironwood)
+        .map(|n| n.block_height)
+        .collect();
+    heights.sort_unstable();
+    heights.dedup();
+    if heights.is_empty() {
+        return Ok(0);
+    }
+
+    for note in notes
+        .iter_mut()
+        .filter(|n| !n.spent && n.pool == ShieldedPool::Ironwood)
+    {
+        note.set_witness_for_pool(None, None);
+    }
+
+    let mut scanner = NoteScanner::new(wallet, zebra.clone());
+    for h in &heights {
+        let (scan_result, _) = scanner.scan_notes(Some(*h), Some(*h)).await?;
+        merge_scanned_notes(notes, &scan_result.notes);
+    }
+
+    let updated = refresh_ironwood_cached_witnesses_to_tip(zebra, notes, chain_tip).await?;
+
+    let still_missing = notes
+        .iter()
+        .filter(|n| {
+            !n.spent
+                && n.pool == ShieldedPool::Ironwood
+                && !n.witness_hex_for_pool().is_some_and(|w| !w.is_empty())
+        })
+        .count();
+
+    if still_missing > 0 {
+        return Err(NozyError::InvalidOperation(format!(
+            "Ironwood witness rebuild left {still_missing} note(s) without a matching treestate root"
+        )));
     }
     Ok(updated)
 }

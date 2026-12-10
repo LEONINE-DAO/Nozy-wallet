@@ -30,7 +30,7 @@ interface HeaderProps {
 
 export function Header({ activeTab, onTabChange, showLabels }: HeaderProps) {
   return (
-    <header className="w-full shrink-0 z-20 border-b border-gray-800 bg-gray-950 shadow-sm">
+    <header className="w-full shrink-0 z-20 border-b border-emerald-400/20 bg-[#020b07]">
       <div className="container mx-auto px-8 py-3 flex items-center justify-between gap-6">
         <div className="flex items-center gap-6 min-w-0">
           <div className="flex items-center shrink-0">
@@ -160,8 +160,8 @@ function HeaderItem({
       className={cn(
         "flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all duration-200 font-semibold text-sm border",
         active
-          ? "bg-primary text-gray-950 border-primary shadow-md shadow-primary/25"
-          : "text-gray-100 bg-gray-800 border-gray-600 hover:bg-primary/20 hover:border-primary/50"
+          ? "border-emerald-300/50 bg-emerald-400/15 text-emerald-50 shadow-[0_0_18px_rgba(0,255,140,0.16)]"
+          : "border-emerald-400/20 bg-black/25 text-emerald-50/90 hover:border-emerald-300/40 hover:bg-emerald-400/10"
       )}
     >
       {React.cloneElement(

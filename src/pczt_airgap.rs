@@ -177,7 +177,7 @@ pub fn mainnet_signer_identity(mnemonic: &str) -> NozyResult<MainnetSignerIdenti
     let wallet = require_24_word_phrase(mnemonic)?;
     let receive_address = wallet.generate_orchard_address(0, 0, NetworkType::Main)?;
     let ufvk = export_ufvk_from_wallet(&wallet, NetworkType::Main)?;
-    if !receive_address.starts_with("u1") || !ufvk.starts_with("uview1") {
+    if !receive_address.starts_with("zu1") || !ufvk.starts_with("uview1") {
         return Err(NozyError::InvalidOperation(
             "Signer is mainnet-only".to_string(),
         ));
@@ -294,7 +294,7 @@ fn review_orchard_send(wallet: &HDWallet, pczt_bytes: &[u8]) -> NozyResult<Orcha
 }
 
 fn unified_contains_orchard(address: &str, raw: &[u8; 43]) -> bool {
-    let Ok((_, ua)) = zcash_address::unified::Address::decode(address) else {
+    let Ok((_, _, ua)) = zcash_address::unified::Address::decode(address) else {
         return false;
     };
     ua.items().iter().any(
@@ -308,12 +308,17 @@ fn encode_mainnet_orchard_receiver(raw: &[u8; 43]) -> NozyResult<String> {
         .ok_or_else(|| {
             NozyError::AddressParsing("Invalid Orchard receiver in the transaction".to_string())
         })?;
-    let ua = zcash_address::unified::Address::try_from_items(vec![
-        zcash_address::unified::Receiver::Orchard(addr.to_raw_address_bytes()),
-    ])
+    let ua = zcash_address::unified::Address::try_from_items(
+        zcash_address::unified::Revision::R2,
+        vec![zcash_address::unified::Uitem::Data(
+            zcash_address::unified::Receiver::Orchard(addr.to_raw_address_bytes()),
+        )],
+    )
     .map_err(|e| NozyError::AddressParsing(format!("Could not encode the recipient: {e:?}")))?;
-    let encoded = ua.encode(&NetworkType::Main);
-    if !encoded.starts_with("u1") {
+    let encoded = ua.encode(&crate::address_network::to_address_network(
+        NetworkType::Main,
+    ));
+    if !encoded.starts_with("zu1") {
         return Err(NozyError::InvalidOperation(
             "Signer is mainnet-only".to_string(),
         ));

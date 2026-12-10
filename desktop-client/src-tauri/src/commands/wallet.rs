@@ -539,7 +539,7 @@ pub async fn create_or_restore_testnet_wallet(
     let _ = prune_profiles_without_wallet();
     clear_session();
     let prior_active = active_profile_id();
-    let profile = create_new_profile(Some(request.name.as_deref().unwrap_or("Ironwood Testnet")))
+    let profile = create_new_profile(Some(request.name.as_deref().unwrap_or("NU8 Testnet")))
         .map_err(|e| TauriError::from(e.to_string()))?;
 
     if let Err(e) = configure_network(
@@ -548,7 +548,7 @@ pub async fn create_or_restore_testnet_wallet(
         request
             .rpc_url
             .as_deref()
-            .or(Some("http://127.0.0.1:18232")),
+            .or(Some(nozy::nu8::NU8_TESTNET_FORK_RPC)),
     ) {
         discard_profile_if_empty(&profile.id, prior_active.as_deref());
         return Err(e);

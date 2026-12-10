@@ -288,7 +288,7 @@ pub async fn reverse_zns_lookup(
     axum::extract::Query(query): axum::extract::Query<ReverseQuery>,
 ) -> Result<ResponseJson<serde_json::Value>, (StatusCode, ResponseJson<serde_json::Value>)> {
     let address = query.address.replace([' ', '\n', '\t'], "");
-    if address.is_empty() || (!address.starts_with("u1") && !address.starts_with("utest1")) {
+    if address.is_empty() || !nozy::input_validation::is_unified_address_prefix(&address) {
         return Err(error_response(
             StatusCode::BAD_REQUEST,
             "address must be a unified address (u1… or utest1…).",

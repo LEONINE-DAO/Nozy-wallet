@@ -49,7 +49,10 @@ pasta_curves = "0.5"
 group = "0.13"
 zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba", default-features = false, features = ["std", "circuits"] }
 zcash_protocol = { path = "third_party/zcash_protocol" }
-zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
+# 0.14.1 encodes ZIP 316 revision 2 (`zu` / `zutest`). `zcash_protocol` stays the vendored Ironwood copy.
+# 0.11 is the protocol crate that 0.14.1 uses for `NetworkType`; see `address_network`.
+zcash_address = "0.14.1"
+zcash_protocol11 = { package = "zcash_protocol", version = "0.11" }
 zcash_note_encryption = "0.4.1"
 # zcash_primitives 0.28 dropped its zip32 re-export; depend on the standalone crate.
 zip32 = "0.2.1"
@@ -213,7 +216,6 @@ resolver = "2"
 # Requires `.cargo/config.toml` with `zcash_unstable="nu6.3"`.
 # See docs/reference/IRONWOOD_WALLET_READINESS.md
 [patch.crates-io]
-zcash_address = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
 zcash_primitives = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
 zcash_proofs = { git = "https://github.com/zcash/librustzcash", rev = "4d9a68dc80508e7644aa99e1b4add7c831057bba" }
 zcash_protocol = { path = "third_party/zcash_protocol" }

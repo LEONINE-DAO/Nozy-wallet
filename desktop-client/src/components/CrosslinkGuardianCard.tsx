@@ -288,7 +288,7 @@ export function CrosslinkGuardianCard() {
         try {
           const addrRes = await walletApi.generateAddress();
           const got = addrRes.data.address?.trim() ?? "";
-          if (got.startsWith("u1") && !got.startsWith("utest")) {
+          if (got.startsWith("zu1") || (got.startsWith("u1") && !got.startsWith("utest"))) {
             address = got;
             setPayoutAddress(got);
           } else if (got) {

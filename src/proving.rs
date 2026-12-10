@@ -19,8 +19,12 @@ impl OrchardProvingManager {
 
     pub async fn initialize(&mut self) -> NozyResult<()> {
         println!("🔧 Initializing Orchard proving system...");
-        println!("✅ Orchard Halo 2 proving ready - no external parameters required");
-        println!("   ProvingKey is built in-process on first spend and cached (see orchard_tx).");
+        // Warm both pool keys at startup so the first Ironwood send is not a silent
+        // multi-minute ProvingKey::build on the UI thread with no progress.
+        crate::orchard_tx::warm_orchard_proving_key();
+        println!("✅ Orchard Halo 2 proving key cached");
+        crate::ironwood_tx::warm_ironwood_proving_key();
+        println!("✅ Ironwood Halo 2 proving key cached (PostNu6_3)");
         println!("🚀 Ready for shielded transactions!");
 
         Ok(())

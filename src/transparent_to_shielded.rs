@@ -72,8 +72,9 @@ fn shield_fee_zatoshis(input_count: usize, block: FeeBlock) -> u64 {
 }
 
 fn orchard_receiver(recipient_ua: &str) -> NozyResult<orchard::Address> {
-    let (network_type, decoded) = zcash_address::unified::Address::decode(recipient_ua)
+    let (network_type, _, decoded) = zcash_address::unified::Address::decode(recipient_ua)
         .map_err(|e| NozyError::InvalidOperation(format!("Invalid recipient address: {e}")))?;
+    let network_type = crate::address_network::from_address_network(network_type);
     if network_type != NetworkType::Test {
         return Err(NozyError::InvalidOperation(
             "testnet shield recipient must be a testnet unified address".into(),
@@ -260,4 +261,94 @@ pub async fn shield_testnet_transparent_balance(
     Err(NozyError::InvalidOperation(
         "transparent shield failed: expiry rebuild attempts exhausted".into(),
     ))
+}
+
+const NU8_FAUCET_URL: &str = "https://nu8.valargroup.dev/v1/faucet";
+
+/// The faucet pays these receivers only. A shielded `utest1` is refused.
+pub fn nu8_faucet_address_allowed(address: &str) -> bool {
+    let address = address.trim();
+    address.starts_with("tm") || address.starts_with("t2") || address.starts_with("tutest1")
+}
+
+/// Coins the public NU8 faucet just paid to `address`.
+#[derive(Debug, Clone)]
+pub struct Nu8FaucetGrant {
+    pub txid: String,
+    pub value_zatoshis: u64,
+}
+
+/// Ask the NU8 faucet to pay this wallet's own transparent address.
+pub async fn request_nu8_faucet(address: &str) -> NozyResult<Nu8FaucetGrant> {
+    let address = address.trim();
+    if !nu8_faucet_address_allowed(address) {
+        return Err(NozyError::InvalidOperation(
+            "The NU8 faucet pays tm, t2, or tutest1 addresses only.".into(),
+        ));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| NozyError::NetworkError(format!("faucet client: {e}")))?;
+    let response = client
+        .post(NU8_FAUCET_URL)
+        .json(&serde_json::json!({ "address": address }))
+        .send()
+        .await
+        .map_err(|e| NozyError::NetworkError(format!("NU8 faucet request failed: {e}")))?;
+    let status = response.status();
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|e| NozyError::NetworkError(format!("NU8 faucet response: {e}")))?;
+    if let Some(err) = body.get("error").and_then(|value| value.as_str()) {
+        let retry = body
+            .get("retryAfterSeconds")
+            .and_then(|value| value.as_u64());
+        let wait = retry
+            .map(|seconds| format!(" Try again in {seconds}s."))
+            .unwrap_or_default();
+        return Err(NozyError::InvalidOperation(format!("{err}.{wait}")));
+    }
+    if !status.is_success() {
+        return Err(NozyError::NetworkError(format!(
+            "NU8 faucet returned HTTP {status}"
+        )));
+    }
+    let txid = body
+        .get("txid")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    let value_zatoshis = body
+        .get("value")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(0);
+    if txid.is_empty() {
+        return Err(NozyError::InvalidOperation(
+            "NU8 faucet did not return a transaction id.".into(),
+        ));
+    }
+    Ok(Nu8FaucetGrant {
+        txid,
+        value_zatoshis,
+    })
+}
+
+#[cfg(test)]
+mod faucet_address_tests {
+    use super::nu8_faucet_address_allowed;
+
+    #[test]
+    fn faucet_allows_testnet_transparent_only() {
+        assert!(nu8_faucet_address_allowed(
+            "tmHa7HhhD4JEKH5tRfYCqKWh2kyDnz1sXYA"
+        ));
+        assert!(nu8_faucet_address_allowed(
+            "t2SRyAR26tXTnZHfpa3jPqeyYmxCbAZxUnh"
+        ));
+        assert!(nu8_faucet_address_allowed("tutest1example"));
+        assert!(!nu8_faucet_address_allowed("utest1example"));
+        assert!(!nu8_faucet_address_allowed("t1abc"));
+    }
 }

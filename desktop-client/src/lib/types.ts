@@ -91,6 +91,7 @@ export interface SyncStatusResponse {
   last_scan_height: number | null;
   scan_gap_blocks: number | null;
   witness_lag_blocks: number;
+  witness_notes_missing?: number;
   witness_fresh_for_send: boolean;
   max_send_witness_lag_blocks: number;
   lightwalletd_url: string;
@@ -244,6 +245,34 @@ export interface SaplingStatusResponse {
   fee_zatoshis: number;
   fee_zec: number;
   has_legacy_balance: boolean;
+  message: string;
+}
+
+/** NU8 testnet faucet coin on this wallet's transparent address. Hidden on mainnet. */
+export interface TestnetTransparentStatus {
+  enabled: boolean;
+  address: string;
+  confirmed_zatoshis: number;
+  pending_zatoshis: number;
+  confirmations: number;
+  spendable: boolean;
+  message: string;
+}
+
+export interface TestnetFaucetResponse {
+  address: string;
+  txid: string;
+  value_zatoshis: number;
+  message: string;
+}
+
+export interface TestnetShieldResponse {
+  txid: string;
+  transparent_address: string;
+  recipient: string;
+  fee_zatoshis: number;
+  shielded_value_zatoshis: number;
+  expiry_height: number;
   message: string;
 }
 

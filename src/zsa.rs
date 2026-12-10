@@ -1,7 +1,8 @@
 //! Zcash Shielded Assets on the dedicated public ZSA testnet.
 //!
 //! This is **not** Zcash mainnet or regular testnet. NU 6.2 is active; Ironwood
-//! is not. Unified addresses use the regtest HRP `uregtest1`.
+//! is not. New unified addresses are ZIP 316 revision 2 `zuregtest1`.
+//! Existing `uregtest1` addresses still count as ZSA recipients.
 //!
 //! Status / addresses talk to lightwalletd with the existing Zeaking client and
 //! encode UAs with the current key stack. Issue / transfer / asset scan need an
@@ -19,6 +20,13 @@ pub const DEFAULT_LWD_URL: &str = "https://zsa.methyl.cc";
 pub const FAUCET_URL: &str = "https://faucet.zsa.methyl.cc";
 pub const NETWORK_NAME: &str = "zsa-testnet";
 pub const ADDRESS_PREFIX: &str = "uregtest1";
+/// ZIP 316 revision 2, Orchard-only regtest address.
+pub const REVISION2_ADDRESS_PREFIX: &str = "zuregtest1";
+
+fn is_zsa_address(address: &str) -> bool {
+    let address = address.trim();
+    address.starts_with(REVISION2_ADDRESS_PREFIX) || address.starts_with(ADDRESS_PREFIX)
+}
 
 const LWD_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -190,15 +198,15 @@ pub async fn probe_status(lwd_url: &str) -> ZsaStatusSnapshot {
 
 pub fn print_addresses(wallet: &HDWallet, accounts: u32) -> NozyResult<()> {
     let n = accounts.max(1);
-    println!("ZSA testnet addresses ({ADDRESS_PREFIX}…, {NETWORK_NAME})");
+    println!("ZSA testnet addresses ({REVISION2_ADDRESS_PREFIX}…, {NETWORK_NAME})");
     println!("   LWD:    {}", resolve_lwd_url());
     println!("   Faucet: {FAUCET_URL}");
     println!();
     for account in 0..n {
         let addr = wallet.generate_orchard_address(account, 0, NetworkType::Regtest)?;
-        if !addr.starts_with(ADDRESS_PREFIX) {
+        if !addr.starts_with(REVISION2_ADDRESS_PREFIX) {
             return Err(NozyError::InvalidOperation(format!(
-                "expected {ADDRESS_PREFIX} prefix, got {addr}"
+                "expected {REVISION2_ADDRESS_PREFIX} prefix, got {addr}"
             )));
         }
         println!("   account {account}: {addr}");
@@ -272,9 +280,9 @@ pub fn transfer_asset(recipient: &str, amount: u64) -> NozyResult<()> {
         ));
     }
     let r = recipient.trim();
-    if !r.starts_with(ADDRESS_PREFIX) {
+    if !is_zsa_address(r) {
         return Err(NozyError::AddressParsing(format!(
-            "ZSA testnet recipients must start with {ADDRESS_PREFIX} (got {recipient})"
+            "ZSA testnet recipients must start with {REVISION2_ADDRESS_PREFIX} or {ADDRESS_PREFIX} (got {recipient})"
         )));
     }
     orchard_zsa_tx_ready()
@@ -289,6 +297,7 @@ mod tests {
         assert_eq!(DEFAULT_LWD_URL, "https://zsa.methyl.cc");
         assert!(FAUCET_URL.contains("faucet.zsa.methyl.cc"));
         assert_eq!(ADDRESS_PREFIX, "uregtest1");
+        assert_eq!(REVISION2_ADDRESS_PREFIX, "zuregtest1");
     }
 
     #[test]
@@ -314,14 +323,25 @@ mod tests {
     }
 
     #[test]
-    fn regtest_unified_address_uses_uregtest_prefix() {
+    fn regtest_unified_address_uses_revision2_prefix() {
         let wallet = HDWallet::new().expect("wallet");
         let addr = wallet
             .generate_orchard_address(0, 0, NetworkType::Regtest)
             .expect("ua");
         assert!(
-            addr.starts_with(ADDRESS_PREFIX),
-            "expected {ADDRESS_PREFIX} prefix, got {addr}"
+            addr.starts_with(REVISION2_ADDRESS_PREFIX),
+            "expected {REVISION2_ADDRESS_PREFIX} prefix, got {addr}"
         );
+    }
+
+    #[test]
+    fn transfer_accepts_revision2_and_existing_prefixes() {
+        for recipient in ["zuregtest1example", "uregtest1example"] {
+            let err = transfer_asset(recipient, 1).unwrap_err().to_string();
+            assert!(
+                err.contains("OrchardZSA"),
+                "{recipient} should pass the prefix check: {err}"
+            );
+        }
     }
 }

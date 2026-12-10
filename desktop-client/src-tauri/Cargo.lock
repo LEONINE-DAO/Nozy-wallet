@@ -1845,7 +1845,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1861,6 +1861,15 @@ dependencies = [
 name = "f4jumble"
 version = "0.1.1"
 source = "git+https://github.com/zcash/librustzcash?rev=4d9a68dc80508e7644aa99e1b4add7c831057bba#4d9a68dc80508e7644aa99e1b4add7c831057bba"
+dependencies = [
+ "blake2b_simd",
+]
+
+[[package]]
+name = "f4jumble"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cae5503f6dc8629246d7e9b3450d3712e5be20f2ed7f9fb6b67212a4f315adc"
 dependencies = [
  "blake2b_simd",
 ]
@@ -3663,12 +3672,13 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ur",
- "zcash_address",
+ "zcash_address 0.14.1",
  "zcash_keys",
  "zcash_note_encryption",
  "zcash_primitives",
  "zcash_proofs",
- "zcash_protocol",
+ "zcash_protocol 0.10.0-pre.0",
+ "zcash_protocol 0.11.0",
  "zcash_transparent",
  "zeaking",
  "zeroize",
@@ -3690,7 +3700,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokio",
- "zcash_protocol",
+ "zcash_protocol 0.10.0-pre.0",
  "zeaking",
 ]
 
@@ -4205,7 +4215,7 @@ dependencies = [
  "serde_with",
  "zcash_note_encryption",
  "zcash_primitives",
- "zcash_protocol",
+ "zcash_protocol 0.10.0-pre.0",
  "zcash_script",
  "zcash_transparent",
 ]
@@ -5250,7 +5260,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6342,7 +6352,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7596,7 +7606,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8202,15 +8212,40 @@ dependencies = [
  "bech32 0.11.1",
  "bs58",
  "corez",
- "f4jumble",
- "zcash_encoding",
- "zcash_protocol",
+ "f4jumble 0.1.1",
+ "zcash_encoding 0.4.0",
+ "zcash_protocol 0.10.0-pre.0",
+]
+
+[[package]]
+name = "zcash_address"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e78a27a095a3f44b25e265bf31c70fd475182b335e3dd17fe8b10e9ec598a61"
+dependencies = [
+ "bech32 0.11.1",
+ "bs58",
+ "corez",
+ "f4jumble 0.1.2",
+ "zcash_encoding 0.5.1",
+ "zcash_protocol 0.11.0",
 ]
 
 [[package]]
 name = "zcash_encoding"
 version = "0.4.0"
 source = "git+https://github.com/zcash/librustzcash?rev=4d9a68dc80508e7644aa99e1b4add7c831057bba#4d9a68dc80508e7644aa99e1b4add7c831057bba"
+dependencies = [
+ "corez",
+ "hex",
+ "nonempty",
+]
+
+[[package]]
+name = "zcash_encoding"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d5296e1755890ada7684e80cd75963b55f361aa895ebe1a0763eb534dc504bc9"
 dependencies = [
  "corez",
  "hex",
@@ -8237,9 +8272,9 @@ dependencies = [
  "secrecy",
  "subtle",
  "tracing",
- "zcash_address",
- "zcash_encoding",
- "zcash_protocol",
+ "zcash_address 0.13.0-pre.0",
+ "zcash_encoding 0.4.0",
+ "zcash_protocol 0.10.0-pre.0",
  "zcash_transparent",
  "zip32",
 ]
@@ -8280,9 +8315,9 @@ dependencies = [
  "sapling-crypto",
  "secp256k1 0.29.1",
  "sha2 0.10.9",
- "zcash_encoding",
+ "zcash_encoding 0.4.0",
  "zcash_note_encryption",
- "zcash_protocol",
+ "zcash_protocol 0.10.0-pre.0",
  "zcash_script",
  "zcash_transparent",
 ]
@@ -8314,7 +8349,20 @@ dependencies = [
  "document-features",
  "hex",
  "memuse",
- "zcash_encoding",
+ "zcash_encoding 0.4.0",
+]
+
+[[package]]
+name = "zcash_protocol"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "266da226b6be42545b9fc299f1def9f5e525764845b8afa874f167155de943ba"
+dependencies = [
+ "corez",
+ "document-features",
+ "hex",
+ "memuse",
+ "zcash_encoding 0.5.1",
 ]
 
 [[package]]
@@ -8359,9 +8407,9 @@ dependencies = [
  "secp256k1 0.29.1",
  "sha2 0.10.9",
  "subtle",
- "zcash_address",
- "zcash_encoding",
- "zcash_protocol",
+ "zcash_address 0.13.0-pre.0",
+ "zcash_encoding 0.4.0",
+ "zcash_protocol 0.10.0-pre.0",
  "zcash_script",
  "zcash_spec",
  "zip32",

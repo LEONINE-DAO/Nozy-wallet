@@ -7,6 +7,36 @@ pub fn normalize_unified_address(address: &str) -> String {
     address.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+/// ZIP 316 revision 0 (`u1`) and revision 2 (`zu1`, and transparent-including `tu1`).
+pub fn is_mainnet_unified_prefix(address: &str) -> bool {
+    let address = address.trim();
+    address.starts_with("u1") || address.starts_with("zu1") || address.starts_with("tu1")
+}
+
+/// Testnet and regtest unified prefixes, revision 0 and revision 2.
+pub fn is_testnet_unified_prefix(address: &str) -> bool {
+    let address = address.trim();
+    address.starts_with("utest1")
+        || address.starts_with("zutest1")
+        || address.starts_with("tutest1")
+        || address.starts_with("uregtest1")
+        || address.starts_with("zuregtest1")
+        || address.starts_with("turegtest1")
+}
+
+/// ZIP 316 revision 0 and revision 2 unified address prefixes.
+pub fn is_unified_address_prefix(address: &str) -> bool {
+    is_mainnet_unified_prefix(address) || is_testnet_unified_prefix(address)
+}
+
+pub fn unified_prefix_matches_network(address: &str, testnet: bool) -> bool {
+    if testnet {
+        is_testnet_unified_prefix(address)
+    } else {
+        is_mainnet_unified_prefix(address)
+    }
+}
+
 pub fn validate_zcash_address(address: &str) -> NozyResult<()> {
     let address = normalize_unified_address(address);
     if address.is_empty() {
@@ -15,9 +45,20 @@ pub fn validate_zcash_address(address: &str) -> NozyResult<()> {
         ));
     }
 
-    if !address.starts_with("u1") && !address.starts_with("utest1") {
+    if address.starts_with("zs1")
+        || address.starts_with("ztestsapling")
+        || address.starts_with("zregtestsapling")
+    {
         return Err(NozyError::InvalidInput(
-            "Address must be a unified address starting with 'u1' or 'utest1'".to_string(),
+            "Sapling addresses cannot receive. NU8 makes Sapling withdrawal-only. Use a unified address (zu / zutest, or an existing u1 / utest1) with an Orchard receiver."
+                .to_string(),
+        ));
+    }
+
+    if !is_unified_address_prefix(&address) {
+        return Err(NozyError::InvalidInput(
+            "Address must be a unified address (zu / zutest, or an existing u1 / utest1)"
+                .to_string(),
         ));
     }
 
@@ -190,6 +231,25 @@ mod tests {
             resolve_send_amount_zatoshis(Some(42), Some(1.0)).unwrap(),
             42
         );
+    }
+
+    #[test]
+    fn accepts_revision2_unified_prefixes() {
+        let zu = format!("zu1{}", "q".repeat(80));
+        validate_zcash_address(&zu).expect("zu");
+        let zutest = format!("zutest1{}", "q".repeat(80));
+        validate_zcash_address(&zutest).expect("zutest");
+    }
+
+    #[test]
+    fn refuses_sapling_recipients() {
+        for address in ["zs1abc", "ztestsaplingabc", "zregtestsaplingabc"] {
+            let err = validate_zcash_address(address).unwrap_err().to_string();
+            assert!(
+                err.to_lowercase().contains("withdrawal-only"),
+                "{address}: {err}"
+            );
+        }
     }
 
     #[test]

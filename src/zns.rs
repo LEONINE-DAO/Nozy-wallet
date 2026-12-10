@@ -66,6 +66,13 @@ pub fn is_likely_zns_name(raw: &str) -> bool {
     let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.starts_with("u1")
         || compact.starts_with("utest1")
+        || compact.starts_with("uregtest1")
+        || compact.starts_with("zu1")
+        || compact.starts_with("zutest1")
+        || compact.starts_with("zuregtest1")
+        || compact.starts_with("tu1")
+        || compact.starts_with("tutest1")
+        || compact.starts_with("turegtest1")
         || compact.starts_with("t1")
         || compact.starts_with("t2")
         || compact.starts_with("tm")

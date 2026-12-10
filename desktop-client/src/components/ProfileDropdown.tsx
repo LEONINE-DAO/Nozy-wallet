@@ -102,8 +102,8 @@ export function ProfileDropdown({ onNavigate }: ProfileDropdownProps) {
         title={`${activeAccountLabel} · ${shortAddress(address)}`}
         className={cn(
           "flex h-10 w-10 items-center justify-center rounded-xl border transition-all",
-          "bg-gray-800 border-gray-600 text-gray-100 hover:bg-primary/15 hover:border-primary/40",
-          isOpen && "border-primary/50 bg-primary/15 text-primary"
+          "border-emerald-400/20 bg-black/25 text-emerald-50 hover:border-emerald-300/40 hover:bg-emerald-400/10",
+          isOpen && "border-emerald-300/50 bg-emerald-400/15 text-emerald-50"
         )}
       >
         <User size={20} weight="Bold" />

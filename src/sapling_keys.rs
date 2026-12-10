@@ -182,16 +182,21 @@ mod tests {
     }
 
     #[test]
-    fn receive_ua_includes_orchard_and_sapling() {
-        // Phase 3: receive UAs advertise Orchard + Sapling so legacy wallets can pay in.
+    fn receive_ua_is_orchard_only() {
+        // ZIP 219: new receive UAs advertise Orchard and omit Sapling.
         use zcash_address::unified::{Container, Encoding, Receiver};
 
         let wallet = test_wallet();
         let ua = wallet
             .generate_orchard_address(0, 0, NetworkType::Main)
             .unwrap();
-        assert!(ua.starts_with("u1"));
-        let (_network, address) = zcash_address::unified::Address::decode(&ua).expect("ua decode");
+        assert!(
+            ua.starts_with("zu1"),
+            "revision 2 mainnet address, got {ua}"
+        );
+        let (_network, revision, address) =
+            zcash_address::unified::Address::decode(&ua).expect("ua decode");
+        assert_eq!(revision, zcash_address::unified::Revision::R2);
         let has_orchard = address
             .items()
             .iter()
@@ -201,18 +206,14 @@ mod tests {
             .iter()
             .any(|i| matches!(i, Receiver::Sapling(_)));
         assert!(has_orchard, "UA must keep Orchard receiver");
-        assert!(has_sapling, "Phase 3 UA must include Sapling receiver");
+        assert!(!has_sapling, "new UAs omit the Sapling receiver (ZIP 219)");
 
-        // Sapling receiver bytes must match account-0 payment address derivation.
-        let keys = wallet.derive_sapling_account_keys(0, 0).unwrap();
-        let sapling_item = address
-            .items()
-            .into_iter()
-            .find_map(|i| match i {
-                Receiver::Sapling(b) => Some(b),
-                _ => None,
-            })
-            .expect("sapling receiver");
-        assert_eq!(sapling_item, keys.payment_address.to_bytes());
+        let testnet = wallet
+            .generate_orchard_address(0, 0, NetworkType::Test)
+            .unwrap();
+        assert!(
+            testnet.starts_with("zutest1"),
+            "revision 2 testnet address, got {testnet}"
+        );
     }
 }

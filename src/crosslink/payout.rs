@@ -168,7 +168,7 @@ fn normalize_mainnet_orchard(raw: &str) -> NozyResult<String> {
     let s = raw.trim().to_string();
     if !looks_like_mainnet_orchard(&s) {
         return Err(NozyError::InvalidInput(
-            "Payout address must be a mainnet Orchard unified address (u1…), not feature-net or testnet"
+            "Payout address must be a mainnet Orchard unified address (zu1… or u1…), not feature-net or testnet"
                 .into(),
         ));
     }
@@ -177,7 +177,7 @@ fn normalize_mainnet_orchard(raw: &str) -> NozyResult<String> {
 
 pub fn looks_like_mainnet_orchard(addr: &str) -> bool {
     let s = addr.trim();
-    s.starts_with("u1") && !s.starts_with("utest") && s.len() >= 78
+    crate::input_validation::is_mainnet_unified_prefix(s) && s.len() >= 78
 }
 
 pub fn ufvk_fingerprint(ufvk: &str) -> String {

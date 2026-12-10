@@ -480,7 +480,7 @@ export function CrosslinkScreen({}: Props) {
                 try {
                   const addr = await api.generateAddress(password || undefined);
                   const got = (addr.address ?? "").trim();
-                  if (got.startsWith("u1") && !got.startsWith("utest")) {
+                  if (got.startsWith("zu1") || (got.startsWith("u1") && !got.startsWith("utest"))) {
                     address = got;
                     setPayoutAddress(got);
                   }

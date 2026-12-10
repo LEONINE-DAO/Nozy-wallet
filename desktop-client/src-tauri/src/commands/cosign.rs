@@ -69,16 +69,13 @@ pub async fn prepare_cosign_request(
     let config = load_config();
     let expected_testnet = config.network.eq_ignore_ascii_case("testnet");
     let recipient = request.recipient.trim().to_string();
-    let prefix_ok = if expected_testnet {
-        recipient.starts_with("utest1")
-    } else {
-        recipient.starts_with("u1")
-    };
+    let prefix_ok =
+        nozy::input_validation::unified_prefix_matches_network(&recipient, expected_testnet);
     if !prefix_ok || recipient.len() < 78 {
         return Err(TauriError::from(if expected_testnet {
-            "Invalid recipient address. Testnet co-sign sends require a valid shielded address (utest1...).".to_string()
+            "Invalid recipient address. Testnet co-sign sends require a unified address (zutest1... or utest1...).".to_string()
         } else {
-            "Invalid recipient address. Mainnet co-sign sends require a valid shielded address (u1...).".to_string()
+            "Invalid recipient address. Mainnet co-sign sends require a unified address (zu1... or u1...).".to_string()
         }));
     }
 
