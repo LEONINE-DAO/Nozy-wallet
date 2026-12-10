@@ -1,0 +1,13 @@
+{
+  "network": {
+    "name": "Nu8PowTestnet3",
+    "generation": 3,
+    "magic": "6e500003",
+    "nu8Height": 4720144
+  },
+  "endpoints": {
+    "grpc": "https://nu8.valargroup.dev:443",
+    "rpc": "http://nu8.valargroup.dev:18232",
+    "faucet": "https://nu8.valargroup.dev/v1/faucet"
+  }
+}

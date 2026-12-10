@@ -1,0 +1,26 @@
+[package]
+name = "nozy-bonsai"
+version = "0.1.0"
+edition = "2021"
+description = "Isolated Bonsai generation-3 helpers. Not part of the Ironwood wallet build."
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "nozy-bonsai"
+path = "src/main.rs"
+
+[dependencies]
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+secrecy = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+zip32 = { version = "0.2", default-features = false }
+# Generation 3 pins from https://zakura.com/bonsai-testnet/ (10 December 2026).
+zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "fcfa779fc76788932586cfc5e6d4b44ba12c0760" }
+zcash_address = { package = "zakura-address", version = "7.0.0-alpha.5", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
+zcash_keys = { package = "zakura-keys", version = "7.0.0-alpha.5", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
+zcash_protocol = { package = "zakura-protocol", version = "7.0.0-alpha.5", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
+transparent = { package = "zakura-transparent", version = "7.0.0-alpha.5", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
