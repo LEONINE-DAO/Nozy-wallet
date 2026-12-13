@@ -53,7 +53,7 @@ zcash_protocol = { path = "third_party/zcash_protocol" }
 # 0.11 is the protocol crate that 0.14.1 uses for `NetworkType`; see `address_network`.
 zcash_address = "0.14.1"
 zcash_protocol11 = { package = "zcash_protocol", version = "0.11" }
-zcash_note_encryption = "0.4.1"
+zcash_note_encryption = "0.5.0"
 # zcash_primitives 0.28 dropped its zip32 re-export; depend on the standalone crate.
 zip32 = "0.2.1"
 
