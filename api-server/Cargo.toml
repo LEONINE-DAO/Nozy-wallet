@@ -31,7 +31,7 @@ thiserror = "1.0"
 anyhow = "1.0"
 
 # TLS/HTTPS support
-axum-server = { version = "0.8", features = ["tls-rustls"] }
+axum-server = { version = "0.9", features = ["tls-rustls"] }
 
 # Local wallet library
 nozy = { path = "../" }
