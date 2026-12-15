@@ -2,9 +2,8 @@ use crate::error::TauriError;
 use crate::session::{load_session_wallet, load_wallet_for_send};
 use nozy::{
     estimate_transaction_fee_for_send, load_config, load_wallet_notes,
-    mark_wallet_notes_spent_by_nullifier_hex, mark_wallet_notes_spent_from_spendables,
-    rebuild_ironwood_witnesses_from_discovery, save_wallet_notes, scan_notes_for_sending,
-    select_single_spend_note,
+    mark_wallet_notes_spent_by_nullifier_hex, rebuild_ironwood_witnesses_from_discovery,
+    save_wallet_notes, scan_notes_for_sending,
     transaction_history::{SentTransactionRecord, SentTransactionStorage, TransactionStatus},
     ZcashTransactionBuilder, ZebraClient,
 };
@@ -308,34 +307,21 @@ pub async fn send_transaction(
             let tx_storage =
                 SentTransactionStorage::new().map_err(|e| TauriError::from(e.to_string()))?;
 
-            let spent_note_ids = if let Some(nullifier_hex) = &transaction.spent_nullifier_hex {
+            let spent_note_ids = transaction.spent_note_ids();
+            if !spent_note_ids.is_empty() {
                 if let Err(e) = mark_wallet_notes_spent_by_nullifier_hex(
-                    std::slice::from_ref(nullifier_hex),
+                    &spent_note_ids,
                     Some(&transaction.txid),
                 ) {
-                    eprintln!("Warning: could not mark spent note locally: {e}");
+                    eprintln!("Warning: could not mark spent notes locally: {e}");
                 }
-                vec![nullifier_hex.clone()]
-            } else {
-                let spent_note =
-                    select_single_spend_note(&spendable_notes, amount_zatoshis, fee_zatoshis)
-                        .map_err(|e| TauriError::from(e.to_string()))?;
-
-                if let Err(e) = mark_wallet_notes_spent_from_spendables(
-                    std::slice::from_ref(spent_note),
-                    Some(&transaction.txid),
-                ) {
-                    eprintln!("Warning: could not mark spent note locally: {e}");
-                }
-
-                vec![hex::encode(spent_note.orchard_note.nullifier.to_bytes())]
-            };
+            }
 
             let mut tx_record = SentTransactionRecord::new_pilot(
                 transaction.txid.clone(),
                 recipient.clone(),
                 amount_zatoshis,
-                fee_zatoshis,
+                transaction.fee_zatoshis,
                 memo_bytes.clone(),
                 spent_note_ids,
                 pilot.priority,

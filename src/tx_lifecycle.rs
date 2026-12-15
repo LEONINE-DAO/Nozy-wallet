@@ -5,13 +5,12 @@ use crate::config::load_config;
 use crate::error::{NozyError, NozyResult};
 use crate::fee_policy::{estimate_orchard_send_fee_zatoshis, PilotSendOptions};
 use crate::hd_wallet::HDWallet;
-use crate::notes::mark_wallet_notes_spent_from_spendables;
+use crate::notes::mark_wallet_notes_spent_by_nullifier_hex;
 use crate::transaction_builder::ZcashTransactionBuilder;
 use crate::transaction_history::{
     SentTransactionRecord, SentTransactionStorage, TransactionStatus,
 };
 use crate::zebra_integration::ZebraClient;
-use orchard::keys::FullViewingKey;
 
 /// Expire unmined pilot txs past `expiry_height` and release their pending note locks.
 pub async fn expire_stale_pending_transactions(zebra_client: &ZebraClient) -> NozyResult<usize> {
@@ -128,27 +127,19 @@ pub async fn speed_up_transaction(
 
     let network_txid = transaction.txid.clone();
 
-    let spent_note = crate::orchard_tx::select_single_spend_note(
-        &spendable_notes,
-        refreshed.amount_zatoshis,
-        fee_zatoshis,
-    )?;
-    let fvk = FullViewingKey::from(&spent_note.spending_key);
-    let spent_note_ids = vec![hex::encode(
-        spent_note.orchard_note.note.nullifier(&fvk).to_bytes(),
-    )];
-
-    if let Err(e) = mark_wallet_notes_spent_from_spendables(
-        std::slice::from_ref(spent_note),
-        Some(&network_txid),
-    ) {
-        eprintln!("Warning: could not mark spent notes locally after speed-up: {e}");
+    let spent_note_ids = transaction.spent_note_ids();
+    if !spent_note_ids.is_empty() {
+        if let Err(e) =
+            mark_wallet_notes_spent_by_nullifier_hex(&spent_note_ids, Some(&network_txid))
+        {
+            eprintln!("Warning: could not mark spent notes locally after speed-up: {e}");
+        }
     }
 
     let mut tx_record = SentTransactionRecord::new_speed_up(
         network_txid.clone(),
         &refreshed,
-        fee_zatoshis,
+        transaction.fee_zatoshis,
         transaction.expiry_height,
         spent_note_ids,
     );

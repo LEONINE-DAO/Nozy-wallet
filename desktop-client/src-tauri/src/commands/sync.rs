@@ -21,7 +21,7 @@ pub struct BalanceResponse {
     pub orchard_zec: f64,
     pub ironwood_zec: f64,
     pub sapling_zec: f64,
-    /// Largest unspent Ironwood note (ZEC). Desktop sends spend one Ironwood note only.
+    /// Largest unspent Ironwood note (ZEC). A send can spend several notes when one is too small.
     pub ironwood_max_note_zec: f64,
     pub ironwood_max_note_zatoshis: u64,
 }

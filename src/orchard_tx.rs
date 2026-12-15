@@ -236,6 +236,141 @@ pub fn select_single_spend_note<'a>(
     })
 }
 
+/// Indices of `values` that sum to at least `needed`.
+///
+/// A single note is used when one note is large enough, and it is the smallest
+/// such note. Otherwise the fewest largest notes are taken until the sum covers
+/// `needed`.
+pub fn select_covering_value_indices(values: &[u64], needed: u64) -> Result<Vec<usize>, ()> {
+    if needed == 0 || values.is_empty() {
+        return Err(());
+    }
+    let mut single: Option<(usize, u64)> = None;
+    for (index, &value) in values.iter().enumerate() {
+        if value >= needed {
+            single = match single {
+                None => Some((index, value)),
+                Some((best_index, best))
+                    if value < best || (value == best && index < best_index) =>
+                {
+                    Some((index, value))
+                }
+                other => other,
+            };
+        }
+    }
+    if let Some((index, _)) = single {
+        return Ok(vec![index]);
+    }
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&a, &b| values[b].cmp(&values[a]).then(a.cmp(&b)));
+    let mut chosen = Vec::new();
+    let mut sum = 0u64;
+    for index in order {
+        if values[index] == 0 {
+            continue;
+        }
+        chosen.push(index);
+        sum = sum.saturating_add(values[index]);
+        if sum >= needed {
+            return Ok(chosen);
+        }
+    }
+    Err(())
+}
+
+/// Spend one note when one note covers `amount + fee`. Otherwise spend the fewest
+/// largest unspent notes that cover it. Gift-card notes stay locked.
+pub fn select_covering_spend_notes<'a>(
+    spendable_notes: &'a [SpendableNote],
+    amount_zatoshis: u64,
+    fee_zatoshis: u64,
+) -> NozyResult<Vec<&'a SpendableNote>> {
+    let needed = amount_zatoshis.saturating_add(fee_zatoshis);
+    let gift_selection = crate::gift_cards::spend_selection();
+    let mut eligible: Vec<&SpendableNote> = Vec::new();
+    let mut skipped_gift = false;
+    for note in spendable_notes.iter().filter(|n| !n.orchard_note.spent) {
+        let nullifier_hex = hex::encode(note.orchard_note.nullifier.to_bytes());
+        if !gift_selection.allows(&nullifier_hex) {
+            skipped_gift = true;
+            continue;
+        }
+        eligible.push(note);
+    }
+    let values: Vec<u64> = eligible.iter().map(|n| n.orchard_note.value).collect();
+    match select_covering_value_indices(&values, needed) {
+        Ok(indexes) => Ok(indexes.into_iter().map(|index| eligible[index]).collect()),
+        Err(()) => {
+            let eligible_sum: u64 = values.iter().copied().sum();
+            if skipped_gift {
+                let all_sum: u64 = spendable_notes
+                    .iter()
+                    .filter(|n| !n.orchard_note.spent)
+                    .map(|n| n.orchard_note.value)
+                    .sum();
+                if all_sum >= needed && eligible_sum < needed {
+                    return Err(NozyError::InvalidOperation(
+                        "That amount is locked in a gift card. Redeem or cancel the card before spending it."
+                            .into(),
+                    ));
+                }
+            }
+            let needed_zec = needed as f64 / 100_000_000.0;
+            let total_zec = eligible_sum as f64 / 100_000_000.0;
+            Err(NozyError::InvalidOperation(format!(
+                "Not enough spendable notes for this send: need {needed_zec:.8} ZEC including fee, have {total_zec:.8} ZEC across {} notes.",
+                eligible.len()
+            )))
+        }
+    }
+}
+
+/// Pick notes for `amount`, raising the fee when a third note adds a ZIP-317 action.
+///
+/// One or two notes stay on the grace-floor fee. Each note after the second is
+/// another logical action, so the fee is recomputed and selection runs again.
+pub fn resolve_covering_send<'a>(
+    notes: &'a [SpendableNote],
+    amount_zatoshis: u64,
+    offered_fee: u64,
+    memo: Option<&[u8]>,
+    block: crate::fee_policy::FeeBlock,
+) -> NozyResult<(Vec<&'a SpendableNote>, u64)> {
+    let floor = crate::fee_policy::estimate_orchard_send_fee_zatoshis(memo, true, block);
+    let mut fee = offered_fee.max(floor);
+    let limit = notes.len().saturating_add(2).max(2);
+    for _ in 0..limit {
+        let selected = select_covering_spend_notes(notes, amount_zatoshis, fee)?;
+        let sum: u64 = selected.iter().map(|n| n.orchard_note.value).sum();
+        let needed = amount_zatoshis.saturating_add(fee);
+        if sum < needed {
+            return Err(NozyError::InvalidOperation(
+                "Selected notes do not cover the amount and fee.".into(),
+            ));
+        }
+        let change = sum - needed;
+        let shape = crate::fee_policy::OrchardSendFeeShape::for_spends(
+            selected.len() as u32,
+            change > 0,
+            memo,
+        );
+        let required = crate::fee_policy::fee_zatoshis(&shape, true, block);
+        if fee >= required {
+            return Ok((selected, fee));
+        }
+        fee = required;
+    }
+    Err(NozyError::InvalidOperation(
+        "Could not find notes that cover this amount and the ZIP-317 fee.".into(),
+    ))
+}
+
+pub fn spend_nullifier_hex(note: &SpendableNote) -> String {
+    let fvk = FullViewingKey::from(&note.spending_key);
+    hex::encode(note.orchard_note.note.nullifier(&fvk).to_bytes())
+}
+
 #[derive(Debug)]
 pub struct OrchardTransactionBuilder {
     proving_manager: OrchardProvingManager,
@@ -275,6 +410,61 @@ impl OrchardTransactionBuilder {
         expiry_delta_blocks: u32,
         prepared: Option<(u32, Anchor, MerklePath)>,
     ) -> NozyResult<OrchardBuiltSpend> {
+        self.build_spend_inner(
+            zebra_client,
+            witness_provider,
+            spendable_notes,
+            recipient_address,
+            amount_zatoshis,
+            fee_zatoshis,
+            memo,
+            expiry_delta_blocks,
+            false,
+            prepared,
+        )
+        .await
+    }
+
+    /// Same as [`Self::build_single_spend`], spending as many notes as the amount needs.
+    pub async fn build_covering_spend(
+        &self,
+        zebra_client: &ZebraClient,
+        witness_provider: &dyn OrchardWitnessProvider,
+        spendable_notes: &[SpendableNote],
+        recipient_address: &str,
+        amount_zatoshis: u64,
+        fee_zatoshis: u64,
+        memo: Option<&[u8]>,
+        expiry_delta_blocks: u32,
+    ) -> NozyResult<OrchardBuiltSpend> {
+        self.build_spend_inner(
+            zebra_client,
+            witness_provider,
+            spendable_notes,
+            recipient_address,
+            amount_zatoshis,
+            fee_zatoshis,
+            memo,
+            expiry_delta_blocks,
+            true,
+            None,
+        )
+        .await
+    }
+
+    async fn build_spend_inner(
+        &self,
+        zebra_client: &ZebraClient,
+        witness_provider: &dyn OrchardWitnessProvider,
+        spendable_notes: &[SpendableNote],
+        recipient_address: &str,
+        amount_zatoshis: u64,
+        fee_zatoshis: u64,
+        memo: Option<&[u8]>,
+        expiry_delta_blocks: u32,
+        combine_notes: bool,
+        prepared: Option<(u32, Anchor, MerklePath)>,
+    ) -> NozyResult<OrchardBuiltSpend> {
         println!("Building Orchard transaction...");
 
         let (network_type, _, recipient_decoded) =
@@ -283,11 +473,23 @@ impl OrchardTransactionBuilder {
             })?;
         let network_type = crate::address_network::from_address_network(network_type);
 
-        let spendable_note =
-            select_single_spend_note(spendable_notes, amount_zatoshis, fee_zatoshis)?;
-        let total_input_value = spendable_note.orchard_note.value;
-
-        let change_amount = total_input_value.saturating_sub(amount_zatoshis + fee_zatoshis);
+        let selected: Vec<&SpendableNote> = if combine_notes {
+            select_covering_spend_notes(spendable_notes, amount_zatoshis, fee_zatoshis)?
+        } else {
+            vec![select_single_spend_note(
+                spendable_notes,
+                amount_zatoshis,
+                fee_zatoshis,
+            )?]
+        };
+        let total_input_value: u64 = selected.iter().map(|n| n.orchard_note.value).sum();
+        let needed = amount_zatoshis.saturating_add(fee_zatoshis);
+        if total_input_value < needed {
+            return Err(NozyError::InvalidOperation(
+                "Selected notes do not cover the amount and fee.".into(),
+            ));
+        }
+        let change_amount = total_input_value - needed;
 
         let bundle_type = BundleType::Transactional {
             bundle_required: true,
@@ -361,19 +563,60 @@ impl OrchardTransactionBuilder {
             };
 
             println!(
-                "Adding spend action for {} zatoshis",
-                spendable_note.orchard_note.value
+                "Spending {} note(s), {} zatoshis in",
+                selected.len(),
+                total_input_value
             );
 
-            let fvk = FullViewingKey::from(&spendable_note.spending_key);
+            let block = crate::fee_policy::FeeBlock::next_block(
+                network_type == NetworkType::Main,
+                tip_height,
+            );
+            let shape = crate::fee_policy::OrchardSendFeeShape::for_spends(
+                selected.len() as u32,
+                change_amount > 0,
+                memo,
+            );
+            let required_fee = crate::fee_policy::fee_zatoshis(&shape, true, block);
+            if fee_zatoshis < required_fee {
+                return Err(NozyError::InvalidOperation(format!(
+                    "Fee {fee_zatoshis} zats is below ZIP-317 minimum {required_fee} zats for a {}-note send",
+                    selected.len()
+                )));
+            }
 
-            let (anchor, merkle_path) = if let Some((_, anchor, path)) = &prepared {
-                (anchor.clone(), path.clone())
-            } else {
-                witness_provider
-                    .prepare_spend_anchor_and_path(zebra_client, spendable_note, tip_height)
-                    .await?
-            };
+            let mut spend_paths: Vec<(&SpendableNote, MerklePath)> =
+                Vec::with_capacity(selected.len());
+            let mut bundle_anchor: Option<Anchor> = None;
+            for note in &selected {
+                let (anchor, merkle_path) = if !combine_notes {
+                    if let Some((_, anchor, path)) = &prepared {
+                        (anchor.clone(), path.clone())
+                    } else {
+                        witness_provider
+                            .prepare_spend_anchor_and_path(zebra_client, note, tip_height)
+                            .await?
+                    }
+                } else {
+                    witness_provider
+                        .prepare_spend_anchor_and_path(zebra_client, note, tip_height)
+                        .await?
+                };
+                if let Some(expected) = &bundle_anchor {
+                    if anchor != *expected {
+                        return Err(NozyError::InvalidOperation(
+                            "Note witnesses disagree on the Orchard anchor. Rescan and retry the send."
+                                .into(),
+                        ));
+                    }
+                } else {
+                    bundle_anchor = Some(anchor);
+                }
+                spend_paths.push((*note, merkle_path));
+            }
+            let anchor = bundle_anchor.ok_or_else(|| {
+                NozyError::InvalidOperation("No notes selected for this send.".into())
+            })?;
 
             let mut builder = OrchardBuilder::new(
                 bundle_type,
@@ -385,11 +628,14 @@ impl OrchardTransactionBuilder {
                 NozyError::InvalidOperation(format!("Failed to initialize Orchard builder: {e:?}"))
             })?;
 
-            builder
-                .add_spend(fvk, spendable_note.orchard_note.note.clone(), merkle_path)
-                .map_err(|e| {
-                    NozyError::InvalidOperation(format!("Failed to add spend action: {}", e))
-                })?;
+            for (note, merkle_path) in &spend_paths {
+                let fvk = FullViewingKey::from(&note.spending_key);
+                builder
+                    .add_spend(fvk, note.orchard_note.note.clone(), merkle_path.clone())
+                    .map_err(|e| {
+                        NozyError::InvalidOperation(format!("Failed to add spend action: {}", e))
+                    })?;
+            }
 
             builder
                 .add_output(
@@ -403,7 +649,7 @@ impl OrchardTransactionBuilder {
                 })?;
 
             if change_amount > 0 {
-                let change_orchard_address = spendable_note.orchard_note.address;
+                let change_orchard_address = selected[0].orchard_note.address;
                 let change_note_value = NoteValue::from_raw(change_amount);
                 let change_memo = [0u8; 512];
 
@@ -484,12 +730,12 @@ impl OrchardTransactionBuilder {
                     NozyError::InvalidOperation(format!("Orchard proof generation failed: {:?}", e))
                 })?;
 
+            let signing_keys: Vec<SpendAuthorizingKey> = spend_paths
+                .iter()
+                .map(|(note, _)| SpendAuthorizingKey::from(&note.spending_key))
+                .collect();
             let authorized_bundle = proven
-                .apply_signatures(
-                    &mut rng,
-                    sighash,
-                    &[SpendAuthorizingKey::from(&spendable_note.spending_key)],
-                )
+                .apply_signatures(&mut rng, sighash, &signing_keys)
                 .map_err(|e| {
                     NozyError::InvalidOperation(format!(
                         "Orchard spend authorization failed: {}",
@@ -586,5 +832,33 @@ impl OrchardTransactionBuilder {
             "Orchard Halo2 ProvingKey: built in-process on first spend (cached globally)"
                 .to_string(),
         )
+    }
+}
+
+#[cfg(test)]
+mod covering_tests {
+    use super::select_covering_value_indices;
+
+    #[test]
+    fn one_note_is_used_when_one_note_covers() {
+        let indexes = select_covering_value_indices(&[3, 10, 6], 5).unwrap();
+        assert_eq!(indexes, vec![2]);
+    }
+
+    #[test]
+    fn equal_covering_notes_pick_the_earlier_one() {
+        let indexes = select_covering_value_indices(&[5, 6, 5], 5).unwrap();
+        assert_eq!(indexes, vec![0]);
+    }
+
+    #[test]
+    fn split_notes_are_combined_largest_first() {
+        let indexes = select_covering_value_indices(&[4, 3, 5], 7).unwrap();
+        assert_eq!(indexes, vec![2, 0]);
+    }
+
+    #[test]
+    fn short_total_is_rejected() {
+        assert!(select_covering_value_indices(&[2, 2], 5).is_err());
     }
 }

@@ -254,8 +254,6 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
   const [memo, setMemo] = useState("");
   const [feeZec, setFeeZec] = useState(0.001);
   const [fasterInclusion, setFasterInclusion] = useState(true);
-  const [ironwoodMaxNoteZec, setIronwoodMaxNoteZec] = useState(0);
-  const [ironwoodMaxNoteZat, setIronwoodMaxNoteZat] = useState(0);
   const [showMemo, setShowMemo] = useState(false);
   const [showReview, setShowReview] = useState(false);
   const [isSending, setIsSending] = useState(false);
@@ -355,17 +353,6 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
       setWalletUnlocked(r.data?.unlocked ?? false);
       setWalletHasPassword(r.data?.has_password ?? false);
     }).catch(() => {});
-    walletApi.getBalance().then((r) => {
-      const maxZat = r.data?.ironwood_max_note_zatoshis;
-      const maxNote = r.data?.ironwood_max_note_zec;
-      if (typeof maxZat === "number" && Number.isFinite(maxZat) && maxZat > 0) {
-        setIronwoodMaxNoteZat(Math.trunc(maxZat));
-        setIronwoodMaxNoteZec(maxZat / 100_000_000);
-      } else if (typeof maxNote === "number" && Number.isFinite(maxNote)) {
-        setIronwoodMaxNoteZec(maxNote);
-        setIronwoodMaxNoteZat(Math.round(maxNote * 100_000_000));
-      }
-    }).catch(() => {});
     walletApi.getNetworkWalletStatus().then((r) => {
       const network = r.data?.network;
       if (network === "testnet" || network === "mainnet") {
@@ -382,16 +369,9 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
   }, [showReview]);
 
   const amountValue = parseAmount(amount);
-  const amountZat = zecStringToZatoshis(amount);
   const feeZat = Math.round(feeZec * 100_000_000);
   const balanceZat = Math.round(balance * 100_000_000);
-  const maxSingleSendZat =
-    ironwoodMaxNoteZat > 0
-      ? Math.max(0, Math.min(balanceZat - feeZat, ironwoodMaxNoteZat - feeZat))
-      : Math.max(0, balanceZat - feeZat);
-  const maxSingleSendZec = maxSingleSendZat / 100_000_000;
-  const noteLimitBlocksReview =
-    ironwoodMaxNoteZat > 0 && amountZat != null && amountZat > maxSingleSendZat;
+  const maxSendZat = Math.max(0, balanceZat - feeZat);
   const normalizedAddress = normalizeUnifiedAddress(address);
   const cachedResolution =
     resolvedRecipient && resolvedRecipient.input === address.trim() ? resolvedRecipient : null;
@@ -425,9 +405,6 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
     }
     if (amountValue + feeZec > balance) {
       return `Insufficient balance: need ${(amountValue + feeZec).toFixed(8)} ${tokenSymbol} including fee (${balance.toFixed(8)} ${tokenSymbol} available). Sync if balance looks wrong.`;
-    }
-    if (ironwoodMaxNoteZat > 0 && amountZat != null && amountZat > maxSingleSendZat) {
-      return `This send spends one Ironwood note only. Largest note is ${zatoshisToZecString(ironwoodMaxNoteZat)} ${tokenSymbol}, so the most you can send is ${zatoshisToZecString(maxSingleSendZat)} ${tokenSymbol} after fee. Use Max to fill that amount.`;
     }
     return null;
   })();
@@ -574,7 +551,7 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
   };
 
   const handleMax = () => {
-    setAmount(maxSingleSendZat > 0 ? zatoshisToZecString(maxSingleSendZat) : DEFAULT_AMOUNT);
+    setAmount(maxSendZat > 0 ? zatoshisToZecString(maxSendZat) : DEFAULT_AMOUNT);
   };
 
   const handleAmountChange = (raw: string) => {
@@ -1237,11 +1214,7 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
           </label>
           <div className="text-xs text-gray-400 dark:text-gray-500 font-medium">
             Available:{" "}
-            <Tooltip content={
-              ironwoodMaxNoteZec > 0
-                ? `Sends spend one Ironwood note. Largest note ${ironwoodMaxNoteZec.toFixed(8)} ${tokenSymbol}; Max is ${maxSingleSendZec.toFixed(8)} after fee.`
-                : "Total shielded balance after sync. Use max after fee."
-            }>
+            <Tooltip content="Max is the balance minus the fee. A send spends as many notes as the amount needs.">
               <span
                 className="text-gray-700 dark:text-gray-300 cursor-pointer hover:text-primary transition-colors uppercase"
                 onClick={handleMax}
@@ -1543,11 +1516,6 @@ export function SendForm({ onSuccess, onCancel }: SendFormProps) {
         {reviewDisabledReason && (
           <div className="flex flex-col items-center gap-2 px-2">
             <p className="text-sm text-amber-800 text-center">{reviewDisabledReason}</p>
-            {noteLimitBlocksReview && maxSingleSendZat > 0 ? (
-              <Button type="button" variant="secondary" size="sm" onClick={handleMax}>
-                Use max {zatoshisToZecString(maxSingleSendZat)} {tokenSymbol}
-              </Button>
-            ) : null}
           </div>
         )}
         {!reviewDisabledReason && ironwoodSendBlocked && (

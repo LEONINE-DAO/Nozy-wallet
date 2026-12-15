@@ -9,7 +9,7 @@ use crate::ironwood_tree_codec::{
 use crate::ironwood_witness::ironwood_merkle_path_from_witness;
 use crate::notes::{NoteScanner, SpendableNote};
 use crate::nu8::Nu8AwareTestNetwork;
-use crate::orchard_tx::OrchardBuiltSpend;
+use crate::orchard_tx::{select_covering_spend_notes, OrchardBuiltSpend};
 use crate::orchard_witness::{
     advance_witness_with_cmxs, merkle_hash_from_cmx_bytes, witness_root_matches_anchor,
 };
@@ -275,10 +275,30 @@ async fn build_single_ironwood_spend_inner(
     let network_type = crate::address_network::from_address_network(network_type);
     crate::nu8::prepare_nu8_for(network_type).await;
 
-    let spend_note =
-        select_single_ironwood_spend_note(spendable_notes, amount_zatoshis, fee_zatoshis)?;
-    let total_input_value = spend_note.orchard_note.value;
-    let change_amount = total_input_value.saturating_sub(amount_zatoshis + fee_zatoshis);
+    let selected_notes: Vec<SpendableNote> = if prepared.is_some() {
+        vec![
+            select_single_ironwood_spend_note(spendable_notes, amount_zatoshis, fee_zatoshis)?
+                .clone(),
+        ]
+    } else {
+        let candidates: Vec<SpendableNote> = spendable_notes
+            .iter()
+            .filter(|n| !n.orchard_note.spent && n.pool == ShieldedPool::Ironwood)
+            .cloned()
+            .collect();
+        select_covering_spend_notes(&candidates, amount_zatoshis, fee_zatoshis)?
+            .into_iter()
+            .cloned()
+            .collect()
+    };
+    let total_input_value: u64 = selected_notes.iter().map(|n| n.orchard_note.value).sum();
+    let needed = amount_zatoshis.saturating_add(fee_zatoshis);
+    if selected_notes.is_empty() || total_input_value < needed {
+        return Err(NozyError::InvalidOperation(
+            "Selected notes do not cover the amount and fee.".into(),
+        ));
+    }
+    let change_amount = total_input_value - needed;
 
     let recipient_orchard_address = {
         let mut orchard_receiver = None;
@@ -308,8 +328,7 @@ async fn build_single_ironwood_spend_inner(
         NozyError::InvalidOperation(format!("Invalid memo for Ironwood send: {e:?}"))
     })?;
 
-    let fvk = FullViewingKey::from(&spend_note.spending_key);
-    let change_address = spend_note.orchard_note.address.clone();
+    let change_address = selected_notes[0].orchard_note.address.clone();
 
     for attempt in 1..=PILOT_EXPIRY_MAX_REBUILD_ATTEMPTS {
         if attempt > 1 {
@@ -323,13 +342,63 @@ async fn build_single_ironwood_spend_inner(
         } else {
             zebra_client.get_best_block_height().await?
         };
-        let (ironwood_anchor, merkle_path) = if let Some((_, anchor, path)) = &prepared {
-            (anchor.clone(), path.clone())
+        println!(
+            "Spending {} Ironwood note(s), {} zatoshis in",
+            selected_notes.len(),
+            total_input_value
+        );
+        let block =
+            crate::fee_policy::FeeBlock::next_block(network_type == NetworkType::Main, chain_tip);
+        let shape = crate::fee_policy::OrchardSendFeeShape::for_spends(
+            selected_notes.len() as u32,
+            change_amount > 0,
+            memo,
+        );
+        let required_fee = crate::fee_policy::fee_zatoshis(&shape, true, block);
+        if fee_zatoshis < required_fee {
+            return Err(NozyError::InvalidOperation(format!(
+                "Fee {fee_zatoshis} zats is below ZIP-317 minimum {required_fee} zats for a {}-note send",
+                selected_notes.len()
+            )));
+        }
+
+        let mut spend_parts = Vec::with_capacity(selected_notes.len());
+        let mut shared_anchor: Option<Anchor> = None;
+        if let Some((_, anchor, path)) = &prepared {
+            let note = &selected_notes[0];
+            shared_anchor = Some(anchor.clone());
+            spend_parts.push((
+                FullViewingKey::from(&note.spending_key),
+                note.orchard_note.note.clone(),
+                path.clone(),
+                SpendAuthorizingKey::from(&note.spending_key),
+            ));
         } else {
-            witness_provider
-                .prepare_spend_anchor_and_path(zebra_client, spend_note, chain_tip)
-                .await?
-        };
+            for note in &selected_notes {
+                let (anchor, path) = witness_provider
+                    .prepare_spend_anchor_and_path(zebra_client, note, chain_tip)
+                    .await?;
+                if let Some(expected) = &shared_anchor {
+                    if anchor != *expected {
+                        return Err(NozyError::InvalidOperation(
+                            "Note witnesses disagree on the Ironwood anchor. Rescan and retry the send."
+                                .into(),
+                        ));
+                    }
+                } else {
+                    shared_anchor = Some(anchor);
+                }
+                spend_parts.push((
+                    FullViewingKey::from(&note.spending_key),
+                    note.orchard_note.note.clone(),
+                    path,
+                    SpendAuthorizingKey::from(&note.spending_key),
+                ));
+            }
+        }
+        let ironwood_anchor = shared_anchor.ok_or_else(|| {
+            NozyError::InvalidOperation("No notes selected for this send.".into())
+        })?;
         let target_height = BlockHeight::from_u32(chain_tip.saturating_add(1));
         let build_config = BuildConfig::Standard {
             sapling_anchor: None,
@@ -340,15 +409,17 @@ async fn build_single_ironwood_spend_inner(
         macro_rules! build_pczt_for_network {
             ($params:expr) => {{
                 let mut builder = Builder::new($params, target_height, build_config);
-                builder
-                    .add_ironwood_spend::<core::convert::Infallible>(
-                        fvk.clone(),
-                        spend_note.orchard_note.note.clone(),
-                        merkle_path,
-                    )
-                    .map_err(|e| {
-                        NozyError::InvalidOperation(format!("add_ironwood_spend: {e:?}"))
-                    })?;
+                for (fvk, note, path, _) in &spend_parts {
+                    builder
+                        .add_ironwood_spend::<core::convert::Infallible>(
+                            fvk.clone(),
+                            note.clone(),
+                            path.clone(),
+                        )
+                        .map_err(|e| {
+                            NozyError::InvalidOperation(format!("add_ironwood_spend: {e:?}"))
+                        })?;
+                }
                 builder
                     .add_ironwood_output::<core::convert::Infallible>(
                         None,
@@ -407,19 +478,21 @@ async fn build_single_ironwood_spend_inner(
             NozyError::InvalidOperation(format!("ironwood send io_finalize: {e:?}"))
         })?;
 
-        let ask = SpendAuthorizingKey::from(&spend_note.spending_key);
         let ironwood_action_count = pczt.ironwood().actions().len();
         let mut signer = Signer::new(pczt)
             .map_err(|e| NozyError::InvalidOperation(format!("ironwood signer init: {e:?}")))?;
-        let mut signed_any = false;
+        let mut signed_count = 0usize;
         for index in 0..ironwood_action_count {
-            if signer.sign_ironwood(index, &ask).is_ok() {
-                signed_any = true;
+            for (_, _, _, ask) in &spend_parts {
+                if signer.sign_ironwood(index, ask).is_ok() {
+                    signed_count += 1;
+                    break;
+                }
             }
         }
-        if !signed_any {
+        if signed_count < selected_notes.len() {
             return Err(NozyError::InvalidOperation(
-                "No Ironwood spend signatures were applied.".to_string(),
+                "Ironwood spend signatures did not cover every selected note.".to_string(),
             ));
         }
         let pczt = signer.finish();
