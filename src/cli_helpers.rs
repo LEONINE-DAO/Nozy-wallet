@@ -343,38 +343,21 @@ pub async fn build_and_broadcast_transaction(
         println!("🆔 Network TXID: {}", transaction.txid);
 
         let tx_storage = SentTransactionStorage::new()?;
-        let spent_note_ids = if let Some(nullifier_hex) = &transaction.spent_nullifier_hex {
+        let spent_note_ids = transaction.spent_note_ids();
+        if !spent_note_ids.is_empty() {
             if let Err(e) = crate::notes::mark_wallet_notes_spent_by_nullifier_hex(
-                std::slice::from_ref(nullifier_hex),
+                &spent_note_ids,
                 Some(&transaction.txid),
             ) {
                 eprintln!("Warning: could not mark spent notes locally: {e}");
             }
-            vec![nullifier_hex.clone()]
-        } else {
-            use orchard::keys::FullViewingKey;
-            let spent_note = crate::orchard_tx::select_single_spend_note(
-                spendable_notes,
-                amount_zatoshis,
-                fee_zatoshis,
-            )?;
-            let fvk = FullViewingKey::from(&spent_note.spending_key);
-            let nullifier_hex =
-                hex::encode(spent_note.orchard_note.note.nullifier(&fvk).to_bytes());
-            if let Err(e) = crate::notes::mark_wallet_notes_spent_from_spendables(
-                std::slice::from_ref(spent_note),
-                Some(&transaction.txid),
-            ) {
-                eprintln!("Warning: could not mark spent notes locally: {e}");
-            }
-            vec![nullifier_hex]
-        };
+        }
 
         let mut tx_record = SentTransactionRecord::new_pilot(
             transaction.txid.clone(),
             recipient.to_string(),
             amount_zatoshis,
-            fee_zatoshis,
+            transaction.fee_zatoshis,
             memo.map(|m| m.to_vec()),
             spent_note_ids,
             pilot.priority,

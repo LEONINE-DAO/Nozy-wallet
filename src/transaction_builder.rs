@@ -1,15 +1,12 @@
 use crate::error::{NozyError, NozyResult};
 use crate::fee_policy::{
-    is_expiry_consensus_error, OrchardSendFeeShape, PilotSendOptions,
-    PILOT_EXPIRY_MAX_REBUILD_ATTEMPTS,
+    is_expiry_consensus_error, PilotSendOptions, PILOT_EXPIRY_MAX_REBUILD_ATTEMPTS,
 };
-use crate::ironwood_tx::{
-    build_single_ironwood_spend, select_single_ironwood_spend_note,
-    ZebraJsonRpcIronwoodWitnessProvider,
-};
+use crate::ironwood_tx::{build_single_ironwood_spend, ZebraJsonRpcIronwoodWitnessProvider};
 use crate::notes::SpendableNote;
 use crate::orchard_tx::{
-    select_single_spend_note, OrchardTransactionBuilder, ZebraJsonRpcOrchardWitnessProvider,
+    resolve_covering_send, spend_nullifier_hex, OrchardTransactionBuilder,
+    ZebraJsonRpcOrchardWitnessProvider,
 };
 use crate::shielded_pool::ShieldedPool;
 use crate::zebra_integration::ZebraClient;
@@ -21,8 +18,21 @@ pub struct SignedTransaction {
     pub txid: String,
     /// On-chain expiry height encoded in the transaction (for history / speed-up).
     pub expiry_height: u32,
-    /// Canonical nullifier hex of the note that was spent (for local balance bookkeeping).
+    /// Canonical nullifier hex of the first note that was spent.
     pub spent_nullifier_hex: Option<String>,
+    /// Every note this transaction spent, in selection order.
+    pub spent_nullifiers_hex: Vec<String>,
+    /// Fee encoded by this build. A send that spends three or more notes pays more than the two-action floor.
+    pub fee_zatoshis: u64,
+}
+
+impl SignedTransaction {
+    pub fn spent_note_ids(&self) -> Vec<String> {
+        if !self.spent_nullifiers_hex.is_empty() {
+            return self.spent_nullifiers_hex.clone();
+        }
+        self.spent_nullifier_hex.iter().cloned().collect()
+    }
 }
 
 pub struct ZcashTransactionBuilder {
@@ -117,19 +127,16 @@ impl ZcashTransactionBuilder {
             }
             let ironwood_refs: Vec<SpendableNote> =
                 ironwood_notes.iter().map(|n| (*n).clone()).collect();
-            let spend_note =
-                select_single_ironwood_spend_note(&ironwood_refs, amount_zatoshis, fee_zatoshis)?;
-            crate::send_readiness::ensure_witness_fresh_for_send(spend_note, chain_tip)?;
-            let has_change =
-                spend_note.orchard_note.value > amount_zatoshis.saturating_add(fee_zatoshis);
-            let shape = OrchardSendFeeShape::single_spend_send(has_change, memo);
             let fee_block = crate::fee_policy::FeeBlock::next_block(!testnet, chain_tip);
-            let expected_fee = crate::fee_policy::fee_zatoshis(&shape, pilot.priority, fee_block);
-            if fee_zatoshis < expected_fee {
-                return Err(NozyError::InvalidOperation(format!(
-                    "Fee {} zats is below ZIP-317 minimum {} zats for this transaction shape",
-                    fee_zatoshis, expected_fee
-                )));
+            let (selected, fee_zatoshis) = resolve_covering_send(
+                &ironwood_refs,
+                amount_zatoshis,
+                fee_zatoshis,
+                memo,
+                fee_block,
+            )?;
+            for note in &selected {
+                crate::send_readiness::ensure_witness_fresh_for_send(note, chain_tip)?;
             }
 
             let built = build_single_ironwood_spend(
@@ -144,16 +151,18 @@ impl ZcashTransactionBuilder {
             )
             .await?;
 
-            let fvk = orchard::keys::FullViewingKey::from(&spend_note.spending_key);
-            let spent_nullifier_hex = Some(hex::encode(
-                spend_note.orchard_note.note.nullifier(&fvk).to_bytes(),
-            ));
+            let spent_nullifiers_hex: Vec<String> = selected
+                .iter()
+                .map(|note| spend_nullifier_hex(note))
+                .collect();
 
             return Ok(SignedTransaction {
                 raw_transaction: built.raw_transaction,
                 txid: built.txid,
                 expiry_height: built.expiry_height,
-                spent_nullifier_hex,
+                spent_nullifier_hex: spent_nullifiers_hex.first().cloned(),
+                spent_nullifiers_hex,
+                fee_zatoshis,
             });
         }
 
@@ -177,23 +186,21 @@ impl ZcashTransactionBuilder {
             .filter(|n| !n.orchard_note.spent && n.pool == ShieldedPool::Orchard)
             .cloned()
             .collect();
-        let spend_note = select_single_spend_note(&orchard_notes, amount_zatoshis, fee_zatoshis)?;
-        crate::send_readiness::ensure_witness_fresh_for_send(spend_note, chain_tip)?;
-        let has_change =
-            spend_note.orchard_note.value > amount_zatoshis.saturating_add(fee_zatoshis);
-        let shape = OrchardSendFeeShape::single_spend_send(has_change, memo);
         let fee_block = crate::fee_policy::FeeBlock::next_block(!testnet, chain_tip);
-        let expected_fee = crate::fee_policy::fee_zatoshis(&shape, pilot.priority, fee_block);
-        if fee_zatoshis < expected_fee {
-            return Err(NozyError::InvalidOperation(format!(
-                "Fee {} zats is below ZIP-317 minimum {} zats for this transaction shape",
-                fee_zatoshis, expected_fee
-            )));
+        let (selected, fee_zatoshis) = resolve_covering_send(
+            &orchard_notes,
+            amount_zatoshis,
+            fee_zatoshis,
+            memo,
+            fee_block,
+        )?;
+        for note in &selected {
+            crate::send_readiness::ensure_witness_fresh_for_send(note, chain_tip)?;
         }
 
         let orchard_builder = OrchardTransactionBuilder::new(true);
         let built = orchard_builder
-            .build_single_spend(
+            .build_covering_spend(
                 zebra_client,
                 &ZebraJsonRpcOrchardWitnessProvider,
                 &orchard_notes,
@@ -202,20 +209,21 @@ impl ZcashTransactionBuilder {
                 fee_zatoshis,
                 memo,
                 pilot.expiry_delta_blocks,
-                None,
             )
             .await?;
 
-        let fvk = orchard::keys::FullViewingKey::from(&spend_note.spending_key);
-        let spent_nullifier_hex = Some(hex::encode(
-            spend_note.orchard_note.note.nullifier(&fvk).to_bytes(),
-        ));
+        let spent_nullifiers_hex: Vec<String> = selected
+            .iter()
+            .map(|note| spend_nullifier_hex(note))
+            .collect();
 
         Ok(SignedTransaction {
             raw_transaction: built.raw_transaction,
             txid: built.txid,
             expiry_height: built.expiry_height,
-            spent_nullifier_hex,
+            spent_nullifier_hex: spent_nullifiers_hex.first().cloned(),
+            spent_nullifiers_hex,
+            fee_zatoshis,
         })
     }
 

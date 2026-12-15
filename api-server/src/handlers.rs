@@ -794,30 +794,19 @@ pub async fn send_transaction(
 
     use nozy::transaction_history::{SentTransactionRecord, SentTransactionStorage};
     if let Ok(tx_storage) = SentTransactionStorage::new() {
-        let spent_note =
-            match nozy::select_single_spend_note(&spendable_notes, amount_zatoshis, fee_zatoshis) {
-                Ok(note) => note,
-                Err(e) => {
-                    return Err((
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        ResponseJson(serde_json::json!({
-                            "error": format!("Failed to record spent note: {e}")
-                        })),
-                    ));
-                }
-            };
-        let spent_note_ids = vec![hex::encode(spent_note.orchard_note.nullifier.to_bytes())];
-
-        let _ = nozy::mark_wallet_notes_spent_from_spendables(
-            std::slice::from_ref(spent_note),
-            Some(&transaction.txid),
-        );
+        let spent_note_ids = transaction.spent_note_ids();
+        if !spent_note_ids.is_empty() {
+            let _ = nozy::mark_wallet_notes_spent_by_nullifier_hex(
+                &spent_note_ids,
+                Some(&transaction.txid),
+            );
+        }
 
         let mut tx_record = SentTransactionRecord::new_pilot(
             transaction.txid.clone(),
             payload.request.recipient.clone(),
             amount_zatoshis,
-            fee_zatoshis,
+            transaction.fee_zatoshis,
             memo_bytes_opt.clone(),
             spent_note_ids,
             pilot.priority,

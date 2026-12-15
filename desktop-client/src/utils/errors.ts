@@ -15,9 +15,9 @@ const ERROR_MAP: Array<{ pattern: RegExp | string; message: string; code?: strin
   { pattern: /mnemonic.*required/i, message: "Please enter your recovery phrase.", code: "WALLET_004" },
   // Send & balance
   {
-    pattern: /Largest Ironwood note is|No single Ironwood note covers|multi-note spends are not supported/i,
+    pattern: /Largest Ironwood note is|No single Ironwood note covers|No single Orchard note covers|multi-note spends are not supported/i,
     message:
-      "This send needs more than any one Ironwood note. Use Max — that is the largest note minus fee. Combined balance is split across notes, and multi-note spends are not supported yet.",
+      "This signing path can spend only one note, and no single note covers the amount plus fee. A normal send combines notes. Keystone signing still spends one note.",
     code: "SEND_IRONWOOD_NOTE",
   },
   { pattern: /insufficient|not enough|balance.*low/i, message: "Insufficient balance. Check your balance and try a smaller amount.", code: "SEND_001" },

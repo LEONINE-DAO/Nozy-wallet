@@ -140,12 +140,18 @@ pub struct OrchardSendFeeShape {
 impl OrchardSendFeeShape {
     /// Shape for `build_single_spend`: one spend, one recipient output, optional change output.
     pub fn single_spend_send(has_change: bool, memo: Option<&[u8]>) -> Self {
-        let spends = 1u32;
+        Self::for_spends(1, has_change, memo)
+    }
+
+    /// Shape for a send that spends `spends` notes into one recipient and optional change.
+    ///
+    /// An Orchard or Ironwood bundle has `max(spends, outputs)` actions. The shorter
+    /// side is padded. Two spends and a change output are still 2 actions, the same
+    /// grace floor as a one-note send. A third spend is a third action.
+    pub fn for_spends(spends: u32, has_change: bool, memo: Option<&[u8]>) -> Self {
+        let spends = spends.max(1);
         let outputs = if has_change { 2 } else { 1 };
         Self {
-            // An Orchard bundle has max(spends, outputs) actions (the shorter side
-            // is padded with dummies), not spends + outputs. Counting additively
-            // over-bills every send (e.g. 1 spend + 2 outputs is 2 actions, not 3).
             orchard_actions: spends.max(outputs),
             memo_len: memo.map(|m| m.len()).unwrap_or(0),
         }
@@ -236,6 +242,17 @@ mod tests {
         let shape = OrchardSendFeeShape::single_spend_send(true, None);
         assert_eq!(shape.orchard_actions, 2);
         assert_eq!(conventional_fee_zatoshis(&shape, legacy()), 10_000);
+    }
+
+    #[test]
+    fn two_notes_stay_on_the_grace_floor_and_a_third_costs_another_action() {
+        let two = OrchardSendFeeShape::for_spends(2, true, None);
+        assert_eq!(two.orchard_actions, 2);
+        assert_eq!(fee_zatoshis(&two, true, legacy()), 40_000);
+        let three = OrchardSendFeeShape::for_spends(3, true, None);
+        assert_eq!(three.orchard_actions, 3);
+        assert_eq!(conventional_fee_zatoshis(&three, legacy()), 15_000);
+        assert_eq!(fee_zatoshis(&three, true, legacy()), 60_000);
     }
 
     #[test]
