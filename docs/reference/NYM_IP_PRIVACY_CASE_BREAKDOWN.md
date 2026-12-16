@@ -2,7 +2,7 @@
 
 **Status:** Engineering in progress (Priority 1 network metadata)  
 **Tracking:** [issue #146](https://github.com/LEONINE-DAO/Nozy-wallet/issues/146) (smol-dvpn compact sync spike) · [issue #147](https://github.com/LEONINE-DAO/Nozy-wallet/issues/147) (broadcast / submit over Nym — biggest win)  
-**Related:** [SAFE_MIGRATION_NETWORK_PRIVACY_FORUM_POST.md](SAFE_MIGRATION_NETWORK_PRIVACY_FORUM_POST.md) · [`src/ironwood/network_privacy.rs`](../../src/ironwood/network_privacy.rs) · [`src/ironwood/baseline_hygiene.rs`](../../src/ironwood/baseline_hygiene.rs) · [`tools/nym-dvpn-lwd-spike/`](../../tools/nym-dvpn-lwd-spike/) · [`tools/nym-smolmix-broadcast-spike/`](../../tools/nym-smolmix-broadcast-spike/) · [`src/nym_mixnet_broadcast.rs`](../../src/nym_mixnet_broadcast.rs) · [SESSION_NYM_IRONWOOD_DESKTOP_CASE_BREAKDOWN.md](SESSION_NYM_IRONWOOD_DESKTOP_CASE_BREAKDOWN.md) (2026-07-11 omnibus) · [NYM_IRONWOOD_BASELINE_HYGIENE_CASE_BREAKDOWN.md](NYM_IRONWOOD_BASELINE_HYGIENE_CASE_BREAKDOWN.md) (2026-07-25) · [NYM_OMNIBUS_CASE_BREAKDOWN.md](NYM_OMNIBUS_CASE_BREAKDOWN.md) (2026-08-17 forum + scoreboard) · Nym docs: https://zcash-sdk.nym.com/  
+**Related:** [IEEE manuscript notes](IEEE_NYM_MANUSCRIPT_NOTES.md) · [SAFE_MIGRATION_NETWORK_PRIVACY_FORUM_POST.md](SAFE_MIGRATION_NETWORK_PRIVACY_FORUM_POST.md) · [`src/ironwood/network_privacy.rs`](../../src/ironwood/network_privacy.rs) · [`src/ironwood/baseline_hygiene.rs`](../../src/ironwood/baseline_hygiene.rs) · [`tools/nym-dvpn-lwd-spike/`](../../tools/nym-dvpn-lwd-spike/) · [`tools/nym-smolmix-broadcast-spike/`](../../tools/nym-smolmix-broadcast-spike/) · [`src/nym_mixnet_broadcast.rs`](../../src/nym_mixnet_broadcast.rs) · [SESSION_NYM_IRONWOOD_DESKTOP_CASE_BREAKDOWN.md](SESSION_NYM_IRONWOOD_DESKTOP_CASE_BREAKDOWN.md) (2026-07-11 omnibus) · [NYM_IRONWOOD_BASELINE_HYGIENE_CASE_BREAKDOWN.md](NYM_IRONWOOD_BASELINE_HYGIENE_CASE_BREAKDOWN.md) (2026-07-25) · [NYM_OMNIBUS_CASE_BREAKDOWN.md](NYM_OMNIBUS_CASE_BREAKDOWN.md) (2026-08-17 forum + scoreboard) · Nym docs: https://zcash-sdk.nym.com/  
 **Guidance (Nym / Mark / Harry):** Biggest remote win is **IP ↔ tx submit**. Recommended hybrid: **dVPN sync + mixnet broadcast**, plus **baseline hygiene** the transport cannot provide.
 
 ---
@@ -20,6 +20,7 @@
 | D2d | Ironwood `broadcast` shares same egress | **Wired** | Same `ZebraClient::broadcast_transaction` + Priority 1 mode `NymMixnetBroadcast` when helper present. |
 | D2e | Desktop Advanced: live mixnet session (not attest-only) | **Partial** | CLI readiness landed; full live session UI later. |
 | D1 / C* | smol-dvpn compact sync | Spike + case breakdown (2026-07-26) | [NYM_DVPN_SYNC_CASE_BREAKDOWN.md](NYM_DVPN_SYNC_CASE_BREAKDOWN.md) — live C2/C3 pending NYM credentials |
+| R1 | `rsa` 0.9.10 in both helper lockfiles (Marvin, GHSA-c38w-74pg-36hr) | **Blocked on Nym** (2026-12-15) | Edges traced: `jwt-simple` `pure-rust` → `superboring` → `rsa` 0.9.10, and locked `sqlx-mysql` 0.8.6 → `rsa` 0.9.10. Needs one Nym revision with `superboring` ≥ 0.1.19 and `sqlx` 0.9. Notes: [IEEE_NYM_MANUSCRIPT_NOTES.md](IEEE_NYM_MANUSCRIPT_NOTES.md). |
 
 **Operator do-list (next concrete runs):**
 
