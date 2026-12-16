@@ -4,7 +4,7 @@ Orchard-first Zcash wallet for **Zebrad**. This repository is the wallet and its
 
 You run [Zebra](https://github.com/ZcashFoundation/zebra) or [Zakura](https://zakura.com/) for JSON-RPC and the [Nozy Sync Engine](nozy-sync-engine/README.md) (or lightwalletd) for compact blocks. Keys stay on the device. `lwd.nozywallet.org` is public compact-sync only. `api.nozywallet.org` is a single operator companion, not a multi-user hosted wallet.
 
-**Latest release:** [v2.4.9 — Mango Habanero (CLI and companion API)](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/v2.4.9) · Desktop [Hot Lemon Pepper Sprinkles beta.9](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/desktop-v1.0.0-beta.9) · Extension [Sweet Chili 2.0.4](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/extension-v2.0.4) · Mobile [Lemon Pepper 1.0.1](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/mobile-v1.0.1).
+**Latest release:** [v2.4.10 — Mango Habanero (CLI and companion API)](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/v2.4.10) · Desktop [Hot Lemon Pepper Sprinkles beta.13](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/desktop-v1.0.0-beta.13) · Extension [Sweet Chili 2.0.4](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/extension-v2.0.4) · Mobile [Lemon Pepper 1.0.1](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/mobile-v1.0.1).
 
 ## What it does
 
@@ -12,7 +12,7 @@ Create or restore a shielded wallet (Orchard, now Ironwood), scan for notes, and
 
 Transparent `t1` addresses are rejected in user-facing send and receive. The product is shielded-first (Orchard / unified `u1`).
 
-**NU8.** Testnet spends use consensus branch `0x42E13092`. The wallet reads the activation height from lightwalletd (`GetLightdInfo`) and does not pin a mainnet height. The public NU8 fork carries post-quantum transparent outputs (`pqvout`). On the NU8 Testnet profile, `nozy shield-transparent` moves a faucet `tm` coin into the wallet's own unified address. Shielded Orchard and Halo 2 spends on that branch stay classical. Nozy does not claim the product is post-quantum.
+**NU8.** Shielded spends use consensus branch `0x42E13092` once lightwalletd reports the activation height. The wallet does not pin that height. Until the tip reaches it, spends stay on the previous branch. Mainnet height queries include `https://rpc.fastz.cash:443`. Testnet compact sync uses `https://testnet.fastz.cash:443`. The public NU8 fork carries post-quantum transparent outputs (`pqvout`). On the NU8 Testnet profile, `nozy shield-transparent` moves a faucet `tm` coin into the wallet's own unified address. Shielded Orchard and Halo 2 spends on that branch stay classical. Nozy does not claim the product is post-quantum.
 
 | Surface | Path | Status |
 |--------|------|--------|
