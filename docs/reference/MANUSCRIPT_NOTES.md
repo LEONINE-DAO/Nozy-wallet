@@ -1,4 +1,4 @@
-# IEEE Nym paper — manuscript working notes
+#  Nym paper — manuscript working notes
 
 **Status:** lab notebook. Not a submission, not an abstract, not a claim of peer review.  
 **Draft:** [`docs/ieee-submission/_body.md`](../ieee-submission/_body.md).  
