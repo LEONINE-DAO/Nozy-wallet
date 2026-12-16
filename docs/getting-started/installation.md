@@ -23,7 +23,7 @@ Release page: [latest release](https://github.com/LEONINE-DAO/Nozy-wallet/releas
 Current tags called out from the project page:
 
 - CLI and companion API [v2.4.10 — Mango Habanero](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/v2.4.10)
-- Desktop [Hot Lemon Pepper Sprinkles beta.11](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/desktop-v1.0.0-beta.11)
+- Desktop [Hot Lemon Pepper Sprinkles beta.12](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/desktop-v1.0.0-beta.12)
 - Extension [Sweet Chili 2.0.4](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/extension-v2.0.4)
 
 Release CI attaches **Mango Habanero** CLI (`nozy-*`) and **Mango Habanero** companion API (`nozywallet-api-*`). **Hot Lemon Pepper Sprinkles** desktop ships under `desktop-v*` tags. iOS and Android are not on the App Store or Google Play. See the [enhancement roadmap](../../ENHANCEMENT_ROADMAP.md).
