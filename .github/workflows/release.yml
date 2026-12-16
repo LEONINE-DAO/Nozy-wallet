@@ -277,7 +277,7 @@ jobs:
           body: |
             ## Mango Habanero — CLI and companion API (${{ github.ref_name }})
 
-            Shielded spends after mainnet NU7 (ZIP 259, block 3,543,405) use consensus branch `0x77190AD9`. Builds before this release stamped those transactions as NU6.3, and nodes reject them.
+            Shielded spends read the NU8 activation height from lightwalletd and sign branch `0x42E13092`. The mainnet server currently reports that height at block 3,685,000. Until the tip reaches the reported height, spends stay on NU7 (`0x77190AD9`). A build that never learns the height keeps signing NU7 after activation, and nodes reject those transactions.
 
             | Surface | Label |
             |---------|--------|
