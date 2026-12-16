@@ -2,12 +2,14 @@
 
 Isolated generation-3 helper for the public Bonsai testnet. It is excluded from the root workspace so the Zakura pins cannot replace the Ironwood wallet.
 
-Pins, from the 10 December 2026 reset:
+Pins for the public testnet:
 
-- `zakura-core/wallet-libraries@fcfa779fc76788932586cfc5e6d4b44ba12c0760`
-- `zakura-core/common@38ce631413d609bbd5878c7c848d622db301ddf2`
+- `zakura-core/wallet-libraries@03ec5e85f21878f7fd43977be93e6fcf0972119c`
+- `zakura-core/common@c5019da0691e9da47372cb8f94c1bde15d5b10f1`
 
-The NU8 height comes from <https://nu8.valargroup.dev/v1/network> at the moment you run the tool. It is not compiled in as the activation height.
+Compact sync is `https://testnet.fastz.cash:443` (fallback `https://use.testnet.fastz.cash:443`). The faucet claim is `POST https://faucet.testnet.valargroup.dev/api/claim`. There is no public JSON-RPC. `NOZY_BONSAI_RPC` defaults to `http://127.0.0.1:18232`, a Zakura 1.9.3 node you run. The NU8 height is that node's `getblockchaininfo` activation height, or `NOZY_BONSAI_NU8_HEIGHT` when you already know it. It is not compiled in.
+
+Operator images, not part of this crate: `ghcr.io/zcashlabs/ztreamer:0.4.3-nu8` and `ghcr.io/zcashlabs/lightwalletd:sha-8e77e25`. The lightwalletd image has not been confirmed on public testnet by the people who published these pins.
 
 `zakura-pq-keys` still marks its derivation as provisional. Use a throwaway seed. Do not fund an address from this tool with a seed that holds real ZEC.
 
@@ -19,6 +21,10 @@ cargo run --manifest-path nozy-bonsai/Cargo.toml -- manifest
 # 64 hex characters. The tool does not print them.
 $env:NOZY_BONSAI_SEED_HEX = "<64 hex chars>"
 cargo run --manifest-path nozy-bonsai/Cargo.toml -- address
+cargo run --manifest-path nozy-bonsai/Cargo.toml -- faucet
+cargo run --manifest-path nozy-bonsai/Cargo.toml -- spend <faucet-txid>
 ```
 
-What this crate does not do yet: build or spend a ZIP 248 v7 transaction, shield a Bonsai coin into Ironwood, or put the address on the desktop, extension, or mobile.
+`faucet` asks the live faucet to pay index 0. `spend` waits until that coin has 6 confirmations, then pays index 1 of the same throwaway seed with a ZIP 248 v7 signature and broadcasts it.
+
+What this crate does not do yet: shield a Bonsai coin into Ironwood, or put the address on the desktop, extension, or mobile.

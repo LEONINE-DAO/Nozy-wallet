@@ -15,6 +15,12 @@ pub struct NodeInfo {
     pub blocks: u64,
     pub subversion: String,
     pub build: String,
+    /// Next or current upgrade name from `getblockchaininfo`. Empty when the node has none.
+    pub upgrade_name: String,
+    /// Activation height for [`upgrade_name`](Self::upgrade_name). `0` when the name is empty.
+    pub upgrade_height: u64,
+    /// Consensus branch id of the next block, lowercase hex without `0x`.
+    pub consensus_branch_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -140,11 +146,15 @@ impl RpcClient {
             .or_else(|| net.get("version").and_then(|v| v.as_str()))
             .unwrap_or("")
             .to_string();
+        let consensus = chain_consensus(&chain_info);
         Ok(NodeInfo {
             chain,
             blocks,
             subversion,
             build,
+            upgrade_name: consensus.upgrade_name,
+            upgrade_height: consensus.upgrade_height,
+            consensus_branch_id: consensus.consensus_branch_id,
         })
     }
 
@@ -200,6 +210,113 @@ impl RpcClient {
             Err(e) => Err(e),
         }
     }
+}
+
+/// Upgrade and branch id a wallet can learn from `GetLightdInfo`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainConsensus {
+    pub upgrade_name: String,
+    pub upgrade_height: u64,
+    pub consensus_branch_id: String,
+}
+
+/// What `getblockchaininfo` says the next spend must follow.
+///
+/// When the node lists NU8, that name and its activation height are reported
+/// even if a later upgrade is also pending. A wallet that only reads this
+/// server treats an empty name as "stay on the previous branch". The branch id
+/// is the next block's id (`consensus.nextblock`, then `consensus.chaintip`),
+/// lowercase hex with no `0x` prefix.
+pub fn chain_consensus(info: &Value) -> ChainConsensus {
+    let consensus_branch_id = info
+        .get("consensus")
+        .and_then(|consensus| {
+            consensus
+                .get("nextblock")
+                .and_then(|v| v.as_str())
+                .or_else(|| consensus.get("chaintip").and_then(|v| v.as_str()))
+        })
+        .map(normalize_branch_id)
+        .unwrap_or_default();
+
+    let mut nu8_height: Option<u64> = None;
+    let mut pending: Option<(String, u64)> = None;
+    if let Some(upgrades) = info.get("upgrades").and_then(|v| v.as_object()) {
+        for upgrade in upgrades.values() {
+            let Some(name) = upgrade.get("name").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let name = name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let Some(height) = json_height(
+                upgrade
+                    .get("activationheight")
+                    .or_else(|| upgrade.get("activation_height")),
+            ) else {
+                continue;
+            };
+            if name.eq_ignore_ascii_case("nu8") {
+                nu8_height = Some(nu8_height.map_or(height, |current| current.min(height)));
+                continue;
+            }
+            let pending_status = upgrade
+                .get("status")
+                .and_then(|v| v.as_str())
+                .is_some_and(|status| status.eq_ignore_ascii_case("pending"));
+            if pending_status {
+                let replace = pending
+                    .as_ref()
+                    .is_none_or(|(_, current)| height < *current);
+                if replace {
+                    pending = Some((name.to_string(), height));
+                }
+            }
+        }
+    }
+
+    if let Some(height) = nu8_height {
+        return ChainConsensus {
+            upgrade_name: "NU8".to_string(),
+            upgrade_height: height,
+            consensus_branch_id,
+        };
+    }
+    if let Some((name, height)) = pending {
+        return ChainConsensus {
+            upgrade_name: name,
+            upgrade_height: height,
+            consensus_branch_id,
+        };
+    }
+    ChainConsensus {
+        upgrade_name: String::new(),
+        upgrade_height: 0,
+        consensus_branch_id,
+    }
+}
+
+fn normalize_branch_id(raw: &str) -> String {
+    let hex = raw.trim().trim_start_matches("0x").trim_start_matches("0X");
+    if hex.len() != 8 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return String::new();
+    }
+    hex.to_ascii_lowercase()
+}
+
+fn json_height(value: Option<&Value>) -> Option<u64> {
+    let value = value?;
+    if let Some(height) = value.as_u64() {
+        return Some(height).filter(|height| *height > 0);
+    }
+    if let Some(height) = value.as_i64().filter(|height| *height > 0) {
+        return u64::try_from(height).ok();
+    }
+    value
+        .as_str()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .filter(|height| *height > 0)
 }
 
 /// Bytes and confirming height from a `getrawtransaction` result.
@@ -367,5 +484,61 @@ mod tests {
         let parsed = parse_getrawtransaction(&plain).unwrap();
         assert_eq!(parsed.data, vec![0x00, 0xff]);
         assert_eq!(parsed.height, 0);
+    }
+
+    #[test]
+    fn active_nu8_reports_the_activation_height_not_the_tip() {
+        let info = json!({
+            "chain": "test",
+            "blocks": 4_721_000,
+            "consensus": { "chaintip": "42E13092", "nextblock": "0x42e13092" },
+            "upgrades": {
+                "42e13092": {
+                    "name": "NU8",
+                    "activationheight": 4_720_144,
+                    "status": "active"
+                }
+            }
+        });
+        let consensus = chain_consensus(&info);
+        assert_eq!(consensus.upgrade_name, "NU8");
+        assert_eq!(consensus.upgrade_height, 4_720_144);
+        assert_eq!(consensus.consensus_branch_id, "42e13092");
+    }
+
+    #[test]
+    fn pending_nu8_is_reported_before_the_tip_reaches_it() {
+        let info = json!({
+            "consensus": { "chaintip": "77190ad9" },
+            "upgrades": {
+                "NU8": {
+                    "name": "nu8",
+                    "activationheight": "4720144",
+                    "status": "pending"
+                }
+            }
+        });
+        let consensus = chain_consensus(&info);
+        assert_eq!(consensus.upgrade_name, "NU8");
+        assert_eq!(consensus.upgrade_height, 4_720_144);
+        assert_eq!(consensus.consensus_branch_id, "77190ad9");
+    }
+
+    #[test]
+    fn a_node_without_nu8_does_not_invent_a_height() {
+        let info = json!({
+            "consensus": { "nextblock": "c2d6d0b4" },
+            "upgrades": {
+                "Nu7": {
+                    "name": "Nu7",
+                    "activationheight": 3_543_405,
+                    "status": "active"
+                }
+            }
+        });
+        let consensus = chain_consensus(&info);
+        assert_eq!(consensus.upgrade_name, "");
+        assert_eq!(consensus.upgrade_height, 0);
+        assert_eq!(consensus.consensus_branch_id, "c2d6d0b4");
     }
 }

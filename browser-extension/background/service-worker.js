@@ -733,7 +733,8 @@ async function _inlineProveTransaction(params) {
     fee_block_height: feeBlock.minedBlockHeight,
     fee_mainnet: feeBlock.mainnet,
     marginal_fee: feeBlock.marginalFee || 0,
-    pay_for_inclusion: payForInclusion
+    pay_for_inclusion: payForInclusion,
+    nu8_activation_height: feeBlock.nu8ActivationHeight
   });
   let witnessesReady = false;
   if (scanState?.trackerState) {
@@ -1644,16 +1645,75 @@ function isNozyPublicSyncUrl(url) {
   return endpointHost(url) === "lwd.nozywallet.org";
 }
 
+/** Public mainnet lightwalletd. gRPC on port 443, not JSON-RPC. */
+function isFastzMainnetHost(host) {
+  return host === "rpc.fastz.cash";
+}
+
+const FASTZ_MAINNET_LWD = "https://rpc.fastz.cash:443";
+
+async function connectFastzMainnetLwd() {
+  await storageSet({
+    [STORAGE_LWD_URL]: FASTZ_MAINNET_LWD
+  });
+  return {
+    rpcEndpoint: FASTZ_MAINNET_LWD,
+    blockCount: 0,
+    connected: true,
+    source: "public_lwd",
+    message:
+      "Public mainnet compact sync is connected at https://rpc.fastz.cash:443. Keys stay on this device. Sends still need a local node."
+  };
+}
+
+/** Public testnet compact-sync hosts. Not a mainnet server and not JSON-RPC. */
+function isNu8PublicLwdHost(host) {
+  return host === "testnet.fastz.cash" || host === "use.testnet.fastz.cash";
+}
+
+/** Public NU8 testnet. The old pow-fork host stays allowed for a URL already saved. */
+function isNu8ForkHost(host) {
+  return isNu8PublicLwdHost(host) || host === "nu8.valargroup.dev";
+}
+
+async function connectNu8PublicLwd(url) {
+  const endpoint = String(url || "").trim().replace(/\/$/, "");
+  await storageSet({
+    [STORAGE_LWD_URL]: endpoint
+  });
+  return {
+    rpcEndpoint: endpoint,
+    blockCount: 0,
+    connected: true,
+    source: "nu8_lwd",
+    message:
+      "Public testnet compact sync is connected. Sends need a Zakura 1.9.3 node you run on port 18232. Those coins have no value."
+  };
+}
+
 /**
  * One-shot node connect for extension onboarding.
  * @param {{ url?: string, tryCompanion?: boolean }} [opts]
  */
 async function connectZebradRpc(opts = {}) {
   const explicitUrl = String(opts?.url ?? "").trim();
-  if (explicitUrl && !isNozyPublicSyncUrl(explicitUrl) && !isLocalNodeHost(endpointHost(explicitUrl))) {
+  const explicitHost = endpointHost(explicitUrl);
+  if (
+    explicitUrl &&
+    !isNozyPublicSyncUrl(explicitUrl) &&
+    !isLocalNodeHost(explicitHost) &&
+    !isNu8ForkHost(explicitHost) &&
+    !isFastzMainnetHost(explicitHost)
+  ) {
     throw new Error(
-      "Only a local node or the Nozy server (lwd.nozywallet.org) can be used. Other servers, including zec.rocks, are not allowed."
+      "Only a local node, the Nozy server (lwd.nozywallet.org), public mainnet sync (rpc.fastz.cash:443), or the public testnet lightwalletd (testnet.fastz.cash) can be used. Other servers, including zec.rocks, are not allowed."
     );
+  }
+  if (explicitUrl && isFastzMainnetHost(explicitHost)) {
+    return connectFastzMainnetLwd();
+  }
+  if (explicitUrl && isNu8PublicLwdHost(explicitHost)) {
+    return connectNu8PublicLwd(explicitUrl);
   }
   if (explicitUrl && isNozyPublicSyncUrl(explicitUrl)) {
     const publicRes = await connectPublicLwd();

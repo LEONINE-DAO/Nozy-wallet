@@ -454,7 +454,7 @@ pub async fn build_sapling_shield_to_self(
     network_type: NetworkType,
     expiry_delta_blocks: u32,
 ) -> NozyResult<SaplingShieldBuilt> {
-    crate::nu8::prepare_nu8_for(network_type).await;
+    crate::nu8::prepare_spend_branch(network_type, zebra).await;
     let zebra_tip0 = zebra.get_best_block_height().await?;
     let fee = sapling_shield_fee_zatoshis(FeeBlock::next_block(
         matches!(network_type, NetworkType::Main),

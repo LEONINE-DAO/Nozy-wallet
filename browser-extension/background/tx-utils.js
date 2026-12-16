@@ -42,10 +42,12 @@ export function orchardFeeFloorZats(mainnet, minedBlockHeight, marginalFee) {
 export async function feeBlockFromRpc(request) {
   const tip = Number(await request("getblockcount", []));
   let mainnet = true;
+  let nu8ActivationHeight = null;
   try {
     const info = await request("getblockchaininfo", []);
     const chain = String(info?.chain ?? "main").toLowerCase();
     mainnet = chain !== "test" && chain !== "testnet" && chain !== "regtest";
+    nu8ActivationHeight = nu8ActivationFromChainInfo(info);
   } catch (_) {
     // A missing chain name stays on mainnet so the wallet cannot underpay.
   }
@@ -58,7 +60,26 @@ export async function feeBlockFromRpc(request) {
     // Older nodes keep the local ZIP 317 / ZIP 2009 schedule.
   }
   const minedBlockHeight = (Number.isFinite(tip) && tip >= 0 ? Math.floor(tip) : 0) + 1;
-  return { mainnet, minedBlockHeight, marginalFee };
+  return { mainnet, minedBlockHeight, marginalFee, nu8ActivationHeight };
+}
+
+/**
+ * NU8 activation height from `getblockchaininfo.upgrades`.
+ * Returns null when the node has not listed NU8. The tip is not the activation height.
+ */
+export function nu8ActivationFromChainInfo(info) {
+  const upgrades = info?.upgrades;
+  if (!upgrades || typeof upgrades !== "object") return null;
+  let height = null;
+  for (const upgrade of Object.values(upgrades)) {
+    const name = String(upgrade?.name ?? "").toLowerCase();
+    if (name !== "nu8") continue;
+    const raw = Number(upgrade?.activationheight ?? upgrade?.activation_height);
+    if (!Number.isFinite(raw) || raw <= 0) continue;
+    const next = Math.floor(raw);
+    height = height == null ? next : Math.min(height, next);
+  }
+  return height;
 }
 
 function memoUtf8Length(memo) {

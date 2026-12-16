@@ -154,7 +154,7 @@ pub async fn build_keystone_send_pczt(
     pilot: PilotSendOptions,
     network: NetworkType,
 ) -> NozyResult<KeystonePcztBuild> {
-    crate::nu8::prepare_nu8_for(network).await;
+    crate::nu8::prepare_spend_branch(network, zebra).await;
     let tip_height = zebra.get_best_block_height().await?;
     let orchard_zat: u64 = spendable_notes
         .iter()

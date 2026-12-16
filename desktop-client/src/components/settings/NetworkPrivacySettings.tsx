@@ -21,7 +21,13 @@ function probeServerBlockReason(url: string): string | null {
   if (!trimmed) return null;
   try {
     const host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).hostname.toLowerCase();
-    if (host === "lwd.nozywallet.org" || host === "localhost" || host === "127.0.0.1" || host === "::1") {
+    if (
+      host === "lwd.nozywallet.org" ||
+      host === "rpc.fastz.cash" ||
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1"
+    ) {
       return null;
     }
     const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);

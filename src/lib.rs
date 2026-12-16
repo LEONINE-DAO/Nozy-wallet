@@ -10,6 +10,7 @@ pub mod groth16_prover_simple;
 pub mod hd_wallet;
 pub mod input_validation;
 pub mod key_management;
+pub mod nu8;
 pub mod privacy;
 pub mod safe_display;
 #[cfg(feature = "native")]
@@ -78,8 +79,6 @@ pub mod notes;
 pub mod notes_vault;
 #[cfg(feature = "native")]
 pub mod nu6_1_check;
-#[cfg(feature = "native")]
-pub mod nu8;
 #[cfg(feature = "native")]
 pub mod nym_dvpn_sync;
 #[cfg(feature = "native")]

@@ -420,7 +420,8 @@ self.onmessage = async (event) => {
           fee_block_height: feeBlock.minedBlockHeight,
           fee_mainnet: feeBlock.mainnet,
           marginal_fee: feeBlock.marginalFee || 0,
-          pay_for_inclusion: payForInclusion
+          pay_for_inclusion: payForInclusion,
+          nu8_activation_height: feeBlock.nu8ActivationHeight
         });
       }
 

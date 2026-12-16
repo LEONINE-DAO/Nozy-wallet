@@ -42,6 +42,21 @@ export function defaultHostedApiUrl(): string {
 /** Nozy public compact-sync server. Keys stay on the device. Same value in the extension. */
 export const NOZY_PUBLIC_LWD_URL = "https://lwd.nozywallet.org:443";
 
+/** Public testnet compact sync. Coins here have no value. Not the mainnet default. */
+export const NU8_TESTNET_FORK_LWD_URL = "https://testnet.fastz.cash:443";
+
+export type PhoneNetwork = "mainnet" | "testnet";
+
+export function phoneNetworkFromLwd(url: string): PhoneNetwork {
+  const host = hostFromUrl(url);
+  if (host && isNu8ForkHost(host)) return "testnet";
+  return "mainnet";
+}
+
+export function lwdUrlForNetwork(network: PhoneNetwork): string {
+  return network === "testnet" ? NU8_TESTNET_FORK_LWD_URL : NOZY_PUBLIC_LWD_URL;
+}
+
 export function defaultHostedLwdUrl(): string {
   return NOZY_PUBLIC_LWD_URL;
 }
@@ -50,7 +65,15 @@ export const FOREIGN_SERVER_MESSAGE =
   "Use a node on your home network or the Nozy sync server. Other public servers are not allowed.";
 
 function isNozySyncHost(host: string): boolean {
-  return host === "lwd.nozywallet.org";
+  return host === "lwd.nozywallet.org" || host === "rpc.fastz.cash";
+}
+
+function isNu8ForkHost(host: string): boolean {
+  return (
+    host === "testnet.fastz.cash" ||
+    host === "use.testnet.fastz.cash" ||
+    host === "nu8.valargroup.dev"
+  );
 }
 
 /** Why this compact-sync URL cannot be used. Local nodes and the Nozy server are allowed. */
@@ -59,7 +82,7 @@ export function syncServerBlockReason(url: string): string | null {
   if (!trimmed) return null;
   const host = hostFromUrl(trimmed);
   if (!host) return "That address is not a valid server URL.";
-  if (isPrivateLanHost(host) || isNozySyncHost(host)) return null;
+  if (isPrivateLanHost(host) || isNozySyncHost(host) || isNu8ForkHost(host)) return null;
   return FOREIGN_SERVER_MESSAGE;
 }
 

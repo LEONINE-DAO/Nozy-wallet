@@ -21,7 +21,7 @@ pub fn resolve_lightwalletd_url() -> String {
 }
 
 /// Compact-sync URL for a wallet network. An explicit `LIGHTWALLETD_GRPC` wins.
-/// A testnet wallet with no override syncs the NU8 testnet fork.
+/// A testnet wallet with no override syncs the public testnet lightwalletd.
 pub fn resolve_lightwalletd_url_for_network(network: &str) -> String {
     lightwalletd_url_for(std::env::var("LIGHTWALLETD_GRPC").ok().as_deref(), network)
 }

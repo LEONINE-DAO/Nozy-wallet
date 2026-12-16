@@ -3,6 +3,7 @@ import { extensionApi } from "../lib/extensionApi";
 import {
   DEFAULT_RPC,
   NODE_SETUP_MODES,
+  NU8_TESTNET_LWD,
   PUBLIC_LWD_URL,
   connectFailureHint,
   setupHelp,
@@ -17,7 +18,7 @@ export type NodeConnectState = {
   checking: boolean;
   message: string | null;
   source: string | null;
-  mode?: "zebrad" | "public_lwd" | "none";
+  mode?: "zebrad" | "public_lwd" | "nu8_lwd" | "none";
 };
 
 type NodeConnectCardProps = {
@@ -45,7 +46,9 @@ export function NodeConnectCard({
   const [checking, setChecking] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
   const [source, setSource] = useState<string | null>(null);
-  const [connectMode, setConnectMode] = useState<"zebrad" | "public_lwd" | "none">("none");
+  const [connectMode, setConnectMode] = useState<"zebrad" | "public_lwd" | "nu8_lwd" | "none">(
+    "none"
+  );
   const [showHelp, setShowHelp] = useState(variant === "welcome");
   const [showPublicOffer, setShowPublicOffer] = useState(false);
 
@@ -71,7 +74,11 @@ export function NodeConnectCard({
       blocks: number | null,
       msg: string,
       src: string,
-      nextMode: "zebrad" | "public_lwd" = src === "public_lwd" ? "public_lwd" : "zebrad"
+      nextMode: "zebrad" | "public_lwd" | "nu8_lwd" = src === "public_lwd"
+        ? "public_lwd"
+        : src === "nu8_lwd"
+          ? "nu8_lwd"
+          : "zebrad"
     ) => {
       setConnected(true);
       setEndpoint(rpcEndpoint);
@@ -252,6 +259,21 @@ export function NodeConnectCard({
         await connectPublic();
         return;
       }
+      if (mode === "nu8") {
+        const res = await extensionApi.rpcConnect({
+          url: NU8_TESTNET_LWD,
+          tryCompanion: false
+        });
+        applySuccess(
+          res.rpcEndpoint,
+          res.blockCount,
+          res.message ||
+            formatSuccessMessage(res.rpcEndpoint, res.blockCount, res.source),
+          res.source,
+          "nu8_lwd"
+        );
+        return;
+      }
       // Local node: discover Zebrad / Zakura / Crosslink on this machine.
       const res = await extensionApi.rpcConnect({ tryCompanion: true });
       applySuccess(
@@ -273,9 +295,13 @@ export function NodeConnectCard({
       ? checking
         ? "Connecting…"
         : "Connect NozyWallet"
-      : checking
-        ? "Finding node…"
-        : "Find node";
+      : mode === "nu8"
+        ? checking
+          ? "Connecting…"
+          : "Connect testnet"
+        : checking
+          ? "Finding node…"
+          : "Find node";
 
   return (
     <Card className="space-y-3">
@@ -287,7 +313,9 @@ export function NodeConnectCard({
             : connected
               ? connectMode === "public_lwd"
                 ? "NozyWallet"
-                : "Local node"
+                : connectMode === "nu8_lwd"
+                  ? "NU8 testnet"
+                  : "Local node"
               : "Not connected"}
         </Pill>
       </div>
@@ -307,6 +335,7 @@ export function NodeConnectCard({
               setMode(m.id);
               if (m.id === "local") setCustomUrl(DEFAULT_RPC);
               if (m.id === "public") setCustomUrl(PUBLIC_LWD_URL);
+              if (m.id === "nu8") setCustomUrl(NU8_TESTNET_LWD);
             }}
             className="rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors"
             style={
