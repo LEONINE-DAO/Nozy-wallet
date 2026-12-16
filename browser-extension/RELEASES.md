@@ -1,5 +1,9 @@
 # Browser extension releases (Chrome & Edge)
 
+## 2.0.5 — 2026-12-16 — Sweet Chili
+
+New receive addresses are revision 2. Sapling recipients are refused. Shielded spends follow the NU8 height reported by the connected node and do not pin one. Connect can reach `rpc.fastz.cash:443` for mainnet compact sync and `testnet.fastz.cash:443` for the public testnet. Same food name as 2.0.0.
+
 ## 2.0.4 — 2026-11-12 — Sweet Chili
 
 Shielded send uses Zebrad for the chain tip and rebuilds a missing Orchard witness from the note's block. Same food name as 2.0.0.

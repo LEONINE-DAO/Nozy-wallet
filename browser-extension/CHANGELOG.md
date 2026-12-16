@@ -2,6 +2,22 @@
 
 All notable changes to the Nozy browser extension are tracked here.
 
+## 2.0.5 — 2026-12-16 — Sweet Chili
+
+### Added
+- Connect can use public mainnet compact sync at `https://rpc.fastz.cash:443`. Keys stay in the extension. A send still needs a local node.
+- Connect can use the public testnet lightwalletd at `https://testnet.fastz.cash:443`. Those coins have no value. A send there needs a Zakura 1.9.3 node on port 18232. Mainnet stays on Local node or NozyWallet.
+- Activity lists sends and deposits. A send shows the Zebrad steps while the proof is built and submitted.
+- Rhea shows the linked NEAR account balance.
+
+### Changed
+- New receive addresses are ZIP 316 revision 2: `zu` on mainnet and `zutest` on testnet. Existing `u1` and `utest1` addresses still send and receive.
+- Sapling recipients are refused. NU8 makes Sapling withdrawal-only.
+- A shielded spend reads the NU8 activation height from the connected node's `getblockchaininfo`. The extension does not pin that height. If the node has not listed NU8, the spend stays on the previous branch.
+
+### Fixed
+- A missing scan counts as not in progress, so the popup does not treat a null scan as a running one.
+
 ## 2.0.4 — 2026-11-12 — Sweet Chili
 
 ### Fixed
