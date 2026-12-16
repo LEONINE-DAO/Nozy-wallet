@@ -166,7 +166,7 @@ export function blockForPoolAdvance(block, pool) {
 export function witnessMismatchError(info) {
   const source = info.usedTracker ? "scanned tracker" : "note snapshot";
   return (
-    `Send check failed in NozyWallet 2.0.4. The ${info.pool} witness from the ${source} ` +
+    `Send check failed in NozyWallet 2.0.5. The ${info.pool} witness from the ${source} ` +
     `does not match the node at height ${info.anchorHeight} ` +
     `(witness tip ${info.witnessTip}, chain tip ${info.chainTip}). ` +
     `Rescan from this note's birthday so the witness is rebuilt.`
@@ -217,7 +217,7 @@ export async function resolveSpendWitness({
   const witnessHex = tracked || fromNote.witnessHex;
   if (!witnessHex) {
     throw new Error(
-      `This note has no ${pool} witness in the scan (NozyWallet 2.0.4). Rescan from the note's birthday.`
+      `This note has no ${pool} witness in the scan (NozyWallet 2.0.5). Rescan from the note's birthday.`
     );
   }
 

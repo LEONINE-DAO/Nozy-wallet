@@ -111,15 +111,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: extension-v${{ github.event.inputs.version }}
-          name: NozyWallet browser extension ${{ github.event.inputs.version }}
+          name: NozyWallet browser extension ${{ github.event.inputs.version }} (Sweet Chili)
+          make_latest: false
           body: |
-            **Chromium** (`nozy-extension-chromium-*.zip`): Chrome, Edge, Brave (Manifest V3).
+            Sweet Chili **${{ github.event.inputs.version }}** is the browser extension. Download `nozy-extension-chromium-*.zip` for Chrome, Edge, or Brave. The Firefox zip is the same bundle; test it before an AMO submit. Do not download Source code (zip).
 
-            **Firefox** (`nozy-extension-firefox-*.zip`): same bundle; test before AMO submit.
+            Load the unpacked folder from the Chromium zip. GitHub Latest stays the CLI, [v2.4.10 — Mango Habanero](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/v2.4.10). Desktop is [v1.0.0-beta.13 — Hot Lemon Pepper Sprinkles](https://github.com/LEONINE-DAO/Nozy-wallet/releases/tag/desktop-v1.0.0-beta.13).
 
-            ### Recommended setup
-            - **Easiest full wallet:** [Nozy Desktop (Tauri)](https://github.com/LEONINE-DAO/Nozy-wallet/releases) — Orchard send, Zebra, full UX.
-            - **Lighter path (this extension):** WASM wallet in the browser + **local `nozywallet-api`** on `http://127.0.0.1:3000` and **lightwalletd** for compact sync (no Zebrad required on the same machine for that piece).
+            New receive addresses are ZIP 316 revision 2 (`zu` on mainnet, `zutest` on testnet). Existing `u1` and `utest1` addresses still send and receive. Sapling recipients are refused.
+
+            A shielded spend reads the NU8 activation height from the connected node's `getblockchaininfo`. This build does not pin that height. If the node has not listed NU8, the spend stays on the previous branch. Public mainnet compact sync can use `https://rpc.fastz.cash:443`; a send still needs a local node. The NU8 testnet choice uses `https://testnet.fastz.cash:443`. Those coins have no value, and a send there needs a Zakura 1.9.3 node on port 18232.
+
+            This build was not reviewed by a third-party wallet auditor.
 
             See [`browser-extension/README.md`](https://github.com/LEONINE-DAO/Nozy-wallet/blob/master/browser-extension/README.md) and [`browser-extension/COMPANION.md`](https://github.com/LEONINE-DAO/Nozy-wallet/blob/master/browser-extension/COMPANION.md).
           files: |
@@ -128,7 +131,7 @@ jobs:
             dist/nozy-extension-chromium.zip
             dist/nozy-extension-firefox.zip
           fail_on_unmatched_files: true
-          generate_release_notes: true
+          generate_release_notes: false
 
       - name: Attach extension zips to published repository release
         if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.attach_tag != '')

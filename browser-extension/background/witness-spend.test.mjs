@@ -60,6 +60,6 @@ test("mismatch text identifies this build", () => {
     chainTip: 12,
     usedTracker: true
   });
-  assert.match(msg, /NozyWallet 2\.0\.4/);
+  assert.match(msg, /NozyWallet 2\.0\.5/);
   assert.equal(msg.includes("does not match anchor at tip (rescan or wait for sync)"), false);
 });
