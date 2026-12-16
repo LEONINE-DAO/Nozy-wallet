@@ -2,8 +2,8 @@
 
 export const DEFAULT_RPC = "http://127.0.0.1:8232";
 export const DEFAULT_TESTNET_RPC = "http://127.0.0.1:18232";
-/** Public NU8 testnet fork JSON-RPC. Coins here have no value. Not a mainnet default. */
-export const NU8_TESTNET_FORK_RPC = "http://nu8.valargroup.dev:18232";
+/** Public testnet compact sync. Coins here have no value. Not a mainnet default. */
+export const NU8_TESTNET_LWD = "https://testnet.fastz.cash:443";
 
 /** Nozy public compact-sync LWD — keys stay on the device (same model as zec.rocks). */
 export const PUBLIC_LWD_URL = "https://lwd.nozywallet.org:443";
@@ -53,9 +53,9 @@ export function setupHelp(mode: NodeSetupMode): string[] {
       ];
     case "nu8":
       return [
-        "This connects to the public NU8 testnet fork. Those coins have no value.",
-        "Mainnet ZEC stays on Local node or NozyWallet.",
-        "Click Connect when you are ready."
+        "This connects compact sync to the public testnet at testnet.fastz.cash. Those coins have no value.",
+        "There is no public JSON-RPC. A send needs a Zakura 1.9.3 node you run on port 18232.",
+        "Mainnet ZEC stays on Local node or NozyWallet."
       ];
     case "local":
     default:
@@ -72,7 +72,7 @@ export function connectFailureHint(mode: NodeSetupMode): string {
     return "NozyWallet sync could not reach lwd.nozywallet.org. Check https://nozywallet.org/status.json and try again.";
   }
   if (mode === "nu8") {
-    return "Could not reach the NU8 testnet fork at nu8.valargroup.dev. Mainnet is unchanged.";
+    return "Could not reach public testnet compact sync at testnet.fastz.cash. Mainnet is unchanged.";
   }
   return "Is a local node running? Or pick NozyWallet to sync without one.";
 }

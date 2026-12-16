@@ -191,7 +191,7 @@ pub async fn build_transparent_shield(
     recipient_ua: &str,
     expiry_delta_blocks: u32,
 ) -> NozyResult<TransparentShieldBuilt> {
-    crate::nu8::prepare_nu8_for(NetworkType::Main).await;
+    crate::nu8::prepare_spend_branch(NetworkType::Main, zebra).await;
     let recipient = orchard_receiver(recipient_ua)?;
     let utxos = zebra.get_transparent_utxos(&key.address).await?;
     if utxos.is_empty() {

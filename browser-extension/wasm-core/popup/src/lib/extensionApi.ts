@@ -349,7 +349,8 @@ export const extensionApi = {
       rpcEndpoint: string;
       blockCount: number;
       connected: boolean;
-      source: "manual" | "companion" | "autodetect";
+      source: "manual" | "companion" | "autodetect" | "nu8_lwd";
+      message?: string;
     }>({ method: "rpc_connect", params: opts ?? {} }),
   /** Opt into Nozy public LWD (lwd.nozywallet.org) — zec.rocks-style compact sync. */
   connectPublicLwd: () =>

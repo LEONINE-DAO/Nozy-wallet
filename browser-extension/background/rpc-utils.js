@@ -82,9 +82,9 @@ export async function parseJsonRpcResponse(resp, endpoint, method) {
 export function isLightwalletdEndpoint(endpoint) {
   try {
     const host = new URL(normalizeRpcEndpoint(endpoint)).hostname.toLowerCase();
-    return host === "lwd.nozywallet.org" || host === "zec.rocks";
+    return host === "lwd.nozywallet.org" || host === "zec.rocks" || host === "rpc.fastz.cash";
   } catch {
-    return /lwd\.nozywallet\.org|zec\.rocks/i.test(String(endpoint ?? ""));
+    return /lwd\.nozywallet\.org|zec\.rocks|rpc\.fastz\.cash/i.test(String(endpoint ?? ""));
   }
 }
 

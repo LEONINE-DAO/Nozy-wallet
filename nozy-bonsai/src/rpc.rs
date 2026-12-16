@@ -1,4 +1,5 @@
-//! JSON-RPC against the fork endpoint named in the live manifest.
+//! JSON-RPC against a Zakura node the operator runs. Public testnet does not
+//! publish one.
 
 use crate::error::BonsaiError;
 use serde_json::Value;
@@ -96,6 +97,48 @@ fn rpc_result(rpc_url: &str, method: &str, params: Value) -> Result<Value, Bonsa
     parse_rpc_result(&body)
 }
 
+/// NU8 activation height from `getblockchaininfo`, not the chain tip.
+pub fn nu8_activation_height(rpc_url: &str) -> Result<u32, BonsaiError> {
+    let info = rpc_result(rpc_url, "getblockchaininfo", serde_json::json!([]))?;
+    nu8_height_from_info(&info)
+}
+
+pub fn nu8_height_from_info(info: &Value) -> Result<u32, BonsaiError> {
+    let mut height: Option<u64> = None;
+    if let Some(upgrades) = info.get("upgrades").and_then(Value::as_object) {
+        for upgrade in upgrades.values() {
+            let Some(name) = upgrade.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            if !name.trim().eq_ignore_ascii_case("nu8") {
+                continue;
+            }
+            let Some(reported) = json_height(
+                upgrade
+                    .get("activationheight")
+                    .or_else(|| upgrade.get("activation_height")),
+            ) else {
+                continue;
+            };
+            height = Some(height.map_or(reported, |current| current.min(reported)));
+        }
+    }
+    let height = height
+        .ok_or_else(|| BonsaiError::Rpc("the node did not list an NU8 activation height".into()))?;
+    u32::try_from(height).map_err(|_| BonsaiError::Rpc("NU8 height does not fit a u32".into()))
+}
+
+fn json_height(value: Option<&Value>) -> Option<u64> {
+    let value = value?;
+    if let Some(height) = value.as_u64() {
+        return Some(height).filter(|height| *height > 0);
+    }
+    value
+        .as_str()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .filter(|height| *height > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +153,23 @@ mod tests {
         .unwrap();
         assert_eq!(tx["hex"], "abcd");
         assert_eq!(tx["confirmations"], 6);
+    }
+
+    #[test]
+    fn nu8_height_is_the_activation_not_the_tip() {
+        let info = serde_json::json!({
+            "blocks": 4_800_000,
+            "upgrades": {
+                "NU8": { "name": "NU8", "activationheight": 4_720_144 }
+            }
+        });
+        assert_eq!(nu8_height_from_info(&info).unwrap(), 4_720_144);
+    }
+
+    #[test]
+    fn a_node_without_nu8_does_not_invent_a_height() {
+        let info = serde_json::json!({ "blocks": 4_800_000, "upgrades": {} });
+        assert!(nu8_height_from_info(&info).is_err());
     }
 
     #[test]

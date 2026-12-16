@@ -14,16 +14,19 @@ import { lwdGetInfo } from "nozy-wallet";
 import { ONDEVICE_LWD_URL_KEY } from "./OnDeviceWalletSettings";
 import {
   type NodeConnectionMode,
+  type PhoneNetwork,
   defaultHostedLwdUrl,
-  NU8_TESTNET_FORK_LWD_URL,
   defaultLocalZebraUrl,
   defaultPublicZebraUrl,
   inferNodeConnectionMode,
   isHostedApiUrl,
   isLocalZebraUrl,
   localNodeBlockReason,
+  lwdUrlForNetwork,
+  phoneNetworkFromLwd,
   syncServerBlockReason,
 } from "../../lib/connectionPresets";
+import { selectPhoneNetwork } from "../../services/onDeviceNetwork";
 import { colors, fontSize, spacing } from "../../theme";
 
 type Props = { onBack: () => void };
@@ -41,12 +44,15 @@ export function NetworkSettings({ onBack }: Props) {
   const [riskOpen, setRiskOpen] = useState(false);
   const [pendingUrl, setPendingUrl] = useState<string | null>(null);
   const [lwdUrl, setLwdUrl] = useState(defaultHostedLwdUrl());
+  const [phoneNetwork, setPhoneNetwork] = useState<PhoneNetwork>("mainnet");
 
   useEffect(() => {
     if (backendMode === "on_device") {
       void AsyncStorage.getItem(ONDEVICE_LWD_URL_KEY).then((v) => {
         const url = v?.trim() || defaultHostedLwdUrl();
-        setLwdUrl(syncServerBlockReason(url) ? defaultHostedLwdUrl() : url);
+        const next = syncServerBlockReason(url) ? defaultHostedLwdUrl() : url;
+        setLwdUrl(next);
+        setPhoneNetwork(phoneNetworkFromLwd(next));
       });
       return;
     }
@@ -203,29 +209,29 @@ export function NetworkSettings({ onBack }: Props) {
     }
   }
 
-  async function saveLwd() {
+  async function applyPhoneNetwork(network: PhoneNetwork, url?: string) {
     setLoading(true);
     setError("");
     setStatus("");
     try {
-      const url = lwdUrl.trim() || defaultHostedLwdUrl();
-      const blocked = syncServerBlockReason(url);
-      if (blocked) {
-        setError(blocked);
-        Alert.alert("Server not allowed", blocked);
-        return;
-      }
-      await AsyncStorage.setItem(ONDEVICE_LWD_URL_KEY, url);
-      setLwdUrl(url);
-      const info = await lwdGetInfo(url);
-      setStatus(
-        `Connected · height ${Number(info.block_height || info.estimated_height || 0).toLocaleString()}`,
-      );
+      await selectPhoneNetwork(network, url);
+      const saved = url?.trim() || lwdUrlForNetwork(network);
+      setPhoneNetwork(network);
+      setLwdUrl(saved);
+      const info = await lwdGetInfo(saved);
+      const height = Number(info.block_height || info.estimated_height || 0).toLocaleString();
+      const label = network === "testnet" ? "Testnet" : "Mainnet";
+      setStatus(`${label} · height ${height}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not reach lightwalletd");
+      setError(e instanceof Error ? e.message : "Could not switch network");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function saveLwd() {
+    const url = lwdUrl.trim() || defaultHostedLwdUrl();
+    await applyPhoneNetwork(phoneNetworkFromLwd(url), url);
   }
 
   if (backendMode === "on_device") {
@@ -238,10 +244,29 @@ export function NetworkSettings({ onBack }: Props) {
         >
           <Text style={styles.title}>Network & node</Text>
           <Text style={styles.subtitle}>
-            This phone syncs from the Nozy server or from a node on your home
-            network. NU8 testnet is a separate fork. Those coins have no value.
+            Mainnet is real ZEC on the Nozy server. Testnet coins have no value.
+            Each network keeps its own sync. Agent desk stays on the public testnet.
           </Text>
           <Card>
+            <Text style={styles.meta}>
+              {phoneNetwork === "testnet" ? "This phone is on testnet" : "This phone is on mainnet"}
+            </Text>
+            <View style={styles.row}>
+              <Button
+                label="Mainnet"
+                variant={phoneNetwork === "mainnet" ? "primary" : "secondary"}
+                onPress={() => void applyPhoneNetwork("mainnet")}
+                disabled={loading}
+                style={styles.half}
+              />
+              <Button
+                label="Testnet"
+                variant={phoneNetwork === "testnet" ? "primary" : "secondary"}
+                onPress={() => void applyPhoneNetwork("testnet")}
+                disabled={loading}
+                style={styles.half}
+              />
+            </View>
             <Input
               label="lightwalletd URL"
               value={lwdUrl}
@@ -249,11 +274,6 @@ export function NetworkSettings({ onBack }: Props) {
               autoCapitalize="none"
               autoCorrect={false}
               placeholder={defaultHostedLwdUrl()}
-            />
-            <Button
-              label="NU8 testnet"
-              variant="secondary"
-              onPress={() => setLwdUrl(NU8_TESTNET_FORK_LWD_URL)}
             />
             <Button
               label="Save & test"

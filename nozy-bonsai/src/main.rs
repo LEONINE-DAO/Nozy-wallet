@@ -1,12 +1,11 @@
 //! Throwaway Bonsai receiver. Do not pass a seed that holds real funds.
 
 use nozy_bonsai::{
-    block_count, broadcast, coin_paying, parse_manifest, raw_transaction, receive_address,
-    receive_commitment, request_grant, spend_coin, BonsaiNetwork, MANIFEST_URL,
-    SPENDABLE_CONFIRMATIONS,
+    block_count, broadcast, coin_paying, nu8_activation_height, public_testnet, raw_transaction,
+    receive_address, receive_commitment, request_grant, spend_coin, BonsaiNetwork,
+    PUBLIC_TESTNET_RPC, SPENDABLE_CONFIRMATIONS,
 };
 use std::env;
-use std::io::Read;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -23,8 +22,15 @@ fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
         Some("manifest") => {
-            let network = load_network()?;
+            let rpc = rpc_from_env();
+            let height = nu8_activation_height(&rpc).unwrap_or(0);
+            let network = public_testnet(rpc.clone(), height);
             print_network(&network);
+            if height == 0 {
+                eprintln!(
+                    "No NU8 height from {rpc}. Start Zakura 1.9.3 or set NOZY_BONSAI_NU8_HEIGHT."
+                );
+            }
             Ok(())
         }
         Some("address") => {
@@ -87,9 +93,44 @@ fn run() -> Result<(), String> {
             );
             Ok(())
         }
+        Some("sign") => {
+            let raw_hex = args
+                .next()
+                .ok_or_else(|| "usage: nozy-bonsai sign <raw-tx-hex>".to_string())?;
+            let network = load_network()?;
+            let seed = seed_from_env()?;
+            let raw = hex::decode(raw_hex.trim()).map_err(|_| {
+                "the faucet transaction hex could not be read".to_string()
+            })?;
+            let target = env::var("NOZY_BONSAI_TARGET_HEIGHT")
+                .map_err(|_| "set NOZY_BONSAI_TARGET_HEIGHT to the next block height".to_string())?
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| "NOZY_BONSAI_TARGET_HEIGHT is a block height".to_string())?;
+            let commitment =
+                receive_commitment(&seed, network.nu8_height).map_err(|err| err.to_string())?;
+            let coin = coin_paying(&raw, &commitment).map_err(|err| err.to_string())?;
+            let signed = spend_coin(&seed, network.nu8_height, target, &coin, 0, 1)
+                .map_err(|err| err.to_string())?;
+            println!(
+                "{{\"txid\":\"{}\",\"recipient\":\"{}\",\"paidZatoshis\":{},\"feeZatoshis\":{},\"rawHex\":\"{}\"}}",
+                signed.txid,
+                signed.recipient,
+                signed.paid_zatoshis,
+                signed.fee_zatoshis,
+                hex::encode(signed.raw)
+            );
+            eprintln!(
+                "generation {} {} ZIP 248 v7. Signed only. Throwaway seed only.",
+                network.generation, network.name
+            );
+            Ok(())
+        }
         _ => Err(
-            "usage: nozy-bonsai manifest | nozy-bonsai address | nozy-bonsai faucet | nozy-bonsai spend <faucet-txid>\n\
-             address, faucet, and spend read NOZY_BONSAI_SEED_HEX (64 hex characters) and do not print it."
+            "usage: nozy-bonsai manifest | nozy-bonsai address | nozy-bonsai faucet | nozy-bonsai spend <faucet-txid> | nozy-bonsai sign <raw-tx-hex>\n\
+             address, faucet, spend, and sign read NOZY_BONSAI_SEED_HEX (64 hex characters) and do not print it.\n\
+             sign also reads NOZY_BONSAI_TARGET_HEIGHT and prints the signed transaction. It does not broadcast.\n\
+             NOZY_BONSAI_RPC defaults to http://127.0.0.1:18232. NOZY_BONSAI_NU8_HEIGHT overrides the node's activation height."
                 .into(),
         ),
     }
@@ -106,21 +147,27 @@ fn print_network(network: &BonsaiNetwork) {
 }
 
 fn load_network() -> Result<BonsaiNetwork, String> {
-    let body = fetch_manifest()?;
-    parse_manifest(&body).map_err(|err| err.to_string())
+    let rpc = rpc_from_env();
+    let height = if let Ok(raw) = env::var("NOZY_BONSAI_NU8_HEIGHT") {
+        raw.trim()
+            .parse::<u32>()
+            .map_err(|_| "NOZY_BONSAI_NU8_HEIGHT is a block height".to_string())?
+    } else {
+        nu8_activation_height(&rpc).map_err(|err| {
+            format!(
+                "this node did not report an NU8 activation height ({err}). \
+                 Set NOZY_BONSAI_RPC to your Zakura node, or NOZY_BONSAI_NU8_HEIGHT to the height it reports."
+            )
+        })?
+    };
+    if height <= 4_134_000 {
+        return Err("NU8 height must be above the previous public testnet upgrade".into());
+    }
+    Ok(public_testnet(rpc, height))
 }
 
-fn fetch_manifest() -> Result<String, String> {
-    let mut response = reqwest::blocking::get(MANIFEST_URL)
-        .map_err(|err| format!("manifest request failed: {err}"))?;
-    if !response.status().is_success() {
-        return Err(format!("manifest returned HTTP {}", response.status()));
-    }
-    let mut body = String::new();
-    response
-        .read_to_string(&mut body)
-        .map_err(|err| format!("manifest body: {err}"))?;
-    Ok(body)
+fn rpc_from_env() -> String {
+    env::var("NOZY_BONSAI_RPC").unwrap_or_else(|_| PUBLIC_TESTNET_RPC.to_string())
 }
 
 fn seed_from_env() -> Result<[u8; 32], String> {

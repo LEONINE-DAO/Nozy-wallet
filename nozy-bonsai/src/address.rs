@@ -5,7 +5,8 @@ use crate::fork::ForkAt;
 use secrecy::SecretVec;
 use transparent::pq::{single_key, ParameterSet};
 use zakura_pq_keys::{PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqSigner, SeedPqSigner};
-use zcash_address::unified::PqScheme;
+use zcash_address::unified::{Container, PqScheme, Receiver};
+use zcash_address::{TryFromAddress, ZcashAddress};
 use zcash_keys::address::UnifiedAddress;
 use zcash_protocol::consensus::{BlockHeight, NetworkType};
 use zip32::AccountId;
@@ -25,6 +26,42 @@ pub fn receive_address(seed: &[u8], nu8_height: u32) -> Result<String, BonsaiErr
 /// The format-0 commitment inside that `tutest1`.
 pub fn receive_commitment(seed: &[u8], nu8_height: u32) -> Result<[u8; 32], BonsaiError> {
     Ok(external_key(seed, nu8_height, 0)?.commitment)
+}
+
+/// The Bonsai commitment inside a testnet `tutest1` address.
+///
+/// Mainnet encoding stays out until that address format is published.
+pub fn commitment_of_address(address: &str) -> Result<[u8; 32], BonsaiError> {
+    let parsed = ZcashAddress::try_from_encoded(address.trim()).map_err(|_| {
+        BonsaiError::Spend("Enter a testnet Bonsai address that starts with tutest1.".into())
+    })?;
+    let receiver = parsed
+        .convert_if_network::<BonsaiCommitment>(NetworkType::Test)
+        .map_err(|err| BonsaiError::Spend(err.to_string()))?;
+    Ok(receiver.0)
+}
+
+struct BonsaiCommitment([u8; 32]);
+
+impl TryFromAddress for BonsaiCommitment {
+    type Error = &'static str;
+
+    fn try_from_unified(
+        _net: NetworkType,
+        data: zcash_address::unified::Address,
+    ) -> Result<Self, zcash_address::ConversionError<Self::Error>> {
+        data.items()
+            .into_iter()
+            .find_map(|item| match item {
+                Receiver::PqTransparent(receiver) if receiver.scheme() == PqScheme::Bonsai => {
+                    Some(BonsaiCommitment(*receiver.commitment()))
+                }
+                _ => None,
+            })
+            .ok_or(zcash_address::ConversionError::User(
+                "That address has no Bonsai receiver.",
+            ))
+    }
 }
 
 pub(crate) fn external_key(

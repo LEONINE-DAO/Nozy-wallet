@@ -1417,7 +1417,7 @@ async fn build_migration_transaction_for_transfer(
     spendable_notes: &[SpendableNote],
     fee_zatoshis: u64,
 ) -> NozyResult<PreparedMigrationTransaction> {
-    crate::nu8::prepare_nu8_for(network).await;
+    crate::nu8::prepare_spend_branch(network, zebra).await;
     let selection = select_migration_spend(spendable_notes, transfer.value_zat, fee_zatoshis)
         .map_err(|_| {
             NozyError::InvalidOperation(
@@ -2142,7 +2142,7 @@ async fn build_orchard_split_transaction(
     output_values_zat: &[u64],
     fee_zatoshis: u64,
 ) -> NozyResult<(String, String)> {
-    crate::nu8::prepare_nu8_for(network).await;
+    crate::nu8::prepare_spend_branch(network, zebra).await;
     if output_values_zat.is_empty() {
         return Err(NozyError::InvalidOperation(
             "Split transaction requires at least one Orchard output.".to_string(),

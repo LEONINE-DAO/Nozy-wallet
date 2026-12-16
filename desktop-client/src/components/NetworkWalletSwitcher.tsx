@@ -10,7 +10,7 @@ import { textareaClassName } from "./Textarea";
 import { cn } from "../lib/cn";
 
 const MAINNET_RPC = "http://127.0.0.1:8232";
-const NU8_TESTNET_RPC = "http://nu8.valargroup.dev:18232";
+const NU8_TESTNET_RPC = "http://127.0.0.1:18232";
 
 const fieldClass =
   "mt-1 w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50";
@@ -58,7 +58,7 @@ export function NetworkWalletSwitcher() {
         res.data.profiles.find(
           (profile) =>
             profile.network === "testnet" &&
-            (profile.zebra_url ?? "").includes("nu8.valargroup.dev")
+            (profile.zebra_url ?? "").includes(":18232")
         ) ?? res.data.profiles.find((profile) => profile.network === "testnet");
       setMainnetRpc(mainnetProfile?.zebra_url ?? MAINNET_RPC);
       setTestnetRpc(testnetProfile?.zebra_url ?? NU8_TESTNET_RPC);
@@ -321,9 +321,9 @@ export function NetworkWalletSwitcher() {
         <div className="rounded-2xl border border-amber-200 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/30 p-4">
           <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Add NU8 Testnet Wallet</p>
           <p className="mt-1 text-xs leading-5 text-gray-600 dark:text-gray-300">
-            New testnet wallets use the NU8 fork at {NU8_TESTNET_RPC}. Leave the mnemonic blank
-            to create one, or paste an existing testnet recovery phrase to restore it. A local
-            node can replace that RPC URL.
+            New testnet wallets use a Zakura node you run at {NU8_TESTNET_RPC}. Compact sync
+            uses https://testnet.fastz.cash:443. There is no public JSON-RPC. Leave the mnemonic
+            blank to create one, or paste an existing testnet recovery phrase to restore it.
           </p>
           <div className="mt-3 grid gap-3">
             <input

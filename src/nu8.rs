@@ -1,11 +1,12 @@
 //! NU8 consensus branch for spends.
 //!
 //! The branch id `0x42E13092` is fixed. Mainnet does not pin an activation
-//! height. Testnet spends follow the NU8 testnet fork at
-//! [`NU8_TESTNET_FORK_LWD`]. That fork is reset from time to time, so its
-//! activation height is not pinned either. Before a spend, Nozy reads
-//! `GetLightdInfo` and uses the height that server reports. The height is kept
-//! in memory for this process only.
+//! height. Testnet spends follow the public testnet lightwalletd at
+//! [`NU8_TESTNET_FORK_LWD`], with [`NU8_TESTNET_LWD_FALLBACK`] when that host
+//! is missing from the list. The activation height is not pinned. Before a
+//! spend, Nozy reads `GetLightdInfo` and uses the height that server reports.
+//! The height is kept in memory for this process only. JSON-RPC is a Zakura
+//! node the operator runs.
 
 use std::sync::Mutex;
 #[cfg(feature = "native")]
@@ -21,18 +22,26 @@ pub const NU8_BRANCH_ID: u32 = 0x42E1_3092;
 
 /// Last pinned upgrade on mainnet (NU7). An NU8 height must be strictly above this.
 const MAINNET_PREVIOUS_ACTIVATION: u32 = 3_543_405;
-/// Last pinned upgrade on the public testnet (NU6.3). The NU8 fork activates
-/// above this, and a later reset still forks from a public testnet tip.
+/// Last pinned upgrade on the public testnet (NU6.3). An NU8 height must be
+/// strictly above this.
 const TESTNET_PREVIOUS_ACTIVATION: u32 = 4_134_000;
 
-/// lightwalletd for the NU8 testnet fork. `chainName` is `test`. The height
-/// comes back from `GetLightdInfo` on this host. Testnet compact sync uses the
-/// same host when `LIGHTWALLETD_GRPC` is unset.
-pub const NU8_TESTNET_FORK_LWD: &str = "https://nu8.valargroup.dev:443";
+/// Public testnet lightwalletd. `chainName` is `test`. The height comes back
+/// from `GetLightdInfo`. Testnet compact sync uses this host when
+/// `LIGHTWALLETD_GRPC` is unset.
+pub const NU8_TESTNET_FORK_LWD: &str = "https://testnet.fastz.cash:443";
 
-/// JSON-RPC for the same NU8 testnet fork. Desktop testnet wallets use this
-/// unless the operator types a different URL.
-pub const NU8_TESTNET_FORK_RPC: &str = "http://nu8.valargroup.dev:18232";
+/// Second public testnet lightwalletd, used when the primary is not already
+/// in the query list.
+pub const NU8_TESTNET_LWD_FALLBACK: &str = "https://use.testnet.fastz.cash:443";
+
+/// Testnet JSON-RPC. Public testnet does not publish one. This is a Zakura
+/// node on the same machine. Zakura 1.9.3 or later.
+pub const NU8_TESTNET_FORK_RPC: &str = "http://127.0.0.1:18232";
+
+/// Public mainnet lightwalletd. Port 443 is required. This host reports the
+/// pending NU8 upgrade. It is not a JSON-RPC node.
+pub const NU8_MAINNET_LWD: &str = "https://rpc.fastz.cash:443";
 
 #[cfg(feature = "native")]
 const SESSION_TTL: Duration = Duration::from_secs(10 * 60);
@@ -119,6 +128,82 @@ pub fn note_reported_activation(testnet: bool, height: u32) -> bool {
     true
 }
 
+/// NU8 activation height listed in `getblockchaininfo.upgrades`.
+///
+/// `None` means this node did not list one. The caller keeps whatever
+/// lightwalletd already reported. The chain tip is not an activation height.
+pub fn nu8_height_from_chain_info(
+    info: &std::collections::HashMap<String, serde_json::Value>,
+    testnet: bool,
+) -> Option<u32> {
+    let chain = info
+        .get("chain")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if chain == "regtest" {
+        return None;
+    }
+    if matches!(chain.as_str(), "test" | "testnet") && !testnet {
+        return None;
+    }
+    if matches!(chain.as_str(), "main" | "mainnet") && testnet {
+        return None;
+    }
+    let floor = if testnet {
+        TESTNET_PREVIOUS_ACTIVATION
+    } else {
+        MAINNET_PREVIOUS_ACTIVATION
+    };
+    let upgrades = info.get("upgrades")?.as_object()?;
+    let mut found: Option<u32> = None;
+    for upgrade in upgrades.values() {
+        let name = upgrade
+            .get("name")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        if !name.trim().eq_ignore_ascii_case("nu8") {
+            continue;
+        }
+        let raw = upgrade
+            .get("activationheight")
+            .or_else(|| upgrade.get("activation_height"));
+        let Some(height) = json_height(raw).and_then(|height| height_after_previous(height, floor))
+        else {
+            continue;
+        };
+        found = Some(found.map_or(height, |current| current.min(height)));
+    }
+    found
+}
+
+/// Learn NU8 from lightwalletd, then let the node this spend will broadcast to
+/// replace that height when it lists an activation height.
+#[cfg(feature = "native")]
+pub async fn prepare_spend_branch(
+    network: zcash_protocol::consensus::NetworkType,
+    zebra: &crate::zebra_integration::ZebraClient,
+) {
+    prepare_nu8_for(network).await;
+    let testnet = match network {
+        zcash_protocol::consensus::NetworkType::Main => false,
+        zcash_protocol::consensus::NetworkType::Test => true,
+        zcash_protocol::consensus::NetworkType::Regtest => return,
+    };
+    let url = zebra.rpc_url().trim().trim_end_matches('/');
+    // Lightwalletd spends pass a placeholder client. It has no chain info.
+    if url.is_empty() || url.ends_with(":1") {
+        return;
+    }
+    let Ok(info) = zebra.get_blockchain_info().await else {
+        return;
+    };
+    if let Some(height) = nu8_height_from_chain_info(&info, testnet) {
+        note_reported_activation(testnet, height);
+    }
+}
+
 /// Read NU8 from the lightwalletd servers this wallet already uses, then remember
 /// the height until the next spend.
 #[cfg(feature = "native")]
@@ -200,6 +285,17 @@ fn report_matches_chain(report: &LwdNu8Report, testnet: bool) -> bool {
     }
 }
 
+fn json_height(value: Option<&serde_json::Value>) -> Option<u64> {
+    let value = value?;
+    if let Some(height) = value.as_u64() {
+        return Some(height).filter(|height| *height > 0);
+    }
+    value
+        .as_str()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .filter(|height| *height > 0)
+}
+
 fn height_after_previous(height: u64, previous: u32) -> Option<u32> {
     let height = u32::try_from(height).ok()?;
     if height > previous {
@@ -272,8 +368,10 @@ fn candidate_urls(testnet: bool) -> Vec<String> {
     push_unique(&mut urls, &configured);
     if testnet {
         push_unique(&mut urls, NU8_TESTNET_FORK_LWD);
+        push_unique(&mut urls, NU8_TESTNET_LWD_FALLBACK);
     } else {
         push_unique(&mut urls, "https://lwd.nozywallet.org:443");
+        push_unique(&mut urls, NU8_MAINNET_LWD);
         push_unique(&mut urls, "https://zec.rocks:443");
     }
     urls.truncate(3);
@@ -284,6 +382,25 @@ fn candidate_urls(testnet: bool) -> Vec<String> {
     {
         urls.pop();
         urls.push(NU8_TESTNET_FORK_LWD.to_string());
+    }
+    if testnet
+        && urls
+            .iter()
+            .any(|url| url.eq_ignore_ascii_case(NU8_TESTNET_FORK_LWD))
+        && !urls
+            .iter()
+            .any(|url| url.eq_ignore_ascii_case(NU8_TESTNET_LWD_FALLBACK))
+        && urls.len() < 3
+    {
+        urls.push(NU8_TESTNET_LWD_FALLBACK.to_string());
+    }
+    if !testnet
+        && !urls
+            .iter()
+            .any(|url| url.eq_ignore_ascii_case(NU8_MAINNET_LWD))
+    {
+        urls.pop();
+        urls.push(NU8_MAINNET_LWD.to_string());
     }
     urls
 }
@@ -453,6 +570,49 @@ mod tests {
             urls.iter().any(|url| url == NU8_TESTNET_FORK_LWD),
             "testnet NU8 servers were {urls:?}"
         );
+        assert!(
+            urls.iter().any(|url| url == NU8_TESTNET_LWD_FALLBACK),
+            "testnet NU8 fallback was missing from {urls:?}"
+        );
+    }
+
+    #[test]
+    fn mainnet_queries_fastz_on_port_443() {
+        let urls = candidate_urls(false);
+        assert!(
+            urls.iter().any(|url| url == NU8_MAINNET_LWD),
+            "mainnet NU8 servers were {urls:?}"
+        );
+    }
+
+    #[test]
+    fn connected_node_lists_the_activation_height_not_the_tip() {
+        let info = serde_json::from_value(serde_json::json!({
+            "chain": "test",
+            "blocks": 4_800_000,
+            "upgrades": {
+                "NU8": { "name": "NU8", "activationheight": 4_720_144 }
+            }
+        }))
+        .unwrap();
+        assert_eq!(nu8_height_from_chain_info(&info, true), Some(4_720_144));
+    }
+
+    #[test]
+    fn a_node_that_omits_nu8_does_not_replace_lightwalletd() {
+        let info = serde_json::from_value(serde_json::json!({
+            "chain": "main",
+            "blocks": 3_800_000,
+            "upgrades": {}
+        }))
+        .unwrap();
+        assert_eq!(nu8_height_from_chain_info(&info, false), None);
+        let other_chain = serde_json::from_value(serde_json::json!({
+            "chain": "main",
+            "upgrades": { "NU8": { "name": "NU8", "activationheight": 3_600_000 } }
+        }))
+        .unwrap();
+        assert_eq!(nu8_height_from_chain_info(&other_chain, true), None);
     }
 
     #[test]

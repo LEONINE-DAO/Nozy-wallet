@@ -6,25 +6,30 @@ description = "Isolated Bonsai generation-3 helpers. Not part of the Ironwood wa
 license = "MIT"
 publish = false
 
+[lib]
+name = "nozy_bonsai"
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
 [[bin]]
 name = "nozy-bonsai"
 path = "src/main.rs"
 
 [dependencies]
 hex = "0.4"
-orchard = { package = "zakura-orchard", version = "7.0.0-alpha.5", default-features = false, features = ["std", "backend-halo2"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
+orchard = { package = "zakura-orchard", version = "7.0.0-alpha.8", default-features = false, features = ["std", "backend-halo2"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
 rand = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
-sapling = { package = "zakura-sapling-crypto", version = "7.0.0-alpha.5", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
+sapling = { package = "zakura-sapling-crypto", version = "7.0.0-alpha.8", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
 secrecy = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "1"
-zcash_primitives = { package = "zakura-primitives", version = "7.0.0-alpha.5", default-features = false, features = ["std", "pczt", "backend-halo2"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
+zcash_primitives = { package = "zakura-primitives", version = "7.0.0-alpha.8", default-features = false, features = ["std", "pczt", "backend-halo2"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
 zip32 = { version = "0.2", default-features = false }
-# Generation 3 pins from https://zakura.com/bonsai-testnet/ (10 December 2026).
-zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "fcfa779fc76788932586cfc5e6d4b44ba12c0760" }
-zcash_address = { package = "zakura-address", version = "7.0.0-alpha.5", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
-zcash_keys = { package = "zakura-keys", version = "7.0.0-alpha.5", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
-zcash_protocol = { package = "zakura-protocol", version = "7.0.0-alpha.5", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
-transparent = { package = "zakura-transparent", version = "7.0.0-alpha.5", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "38ce631413d609bbd5878c7c848d622db301ddf2" }
+# Public testnet pins (12 December 2026). wallet-libraries repins common to the same commit.
+zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "03ec5e85f21878f7fd43977be93e6fcf0972119c" }
+zcash_address = { package = "zakura-address", version = "7.0.0-alpha.8", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
+zcash_keys = { package = "zakura-keys", version = "7.0.0-alpha.8", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
+zcash_protocol = { package = "zakura-protocol", version = "7.0.0-alpha.8", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
+transparent = { package = "zakura-transparent", version = "7.0.0-alpha.8", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }

@@ -1,10 +1,28 @@
-//! Live fork description. The height in a saved manifest is a record of one
-//! reset, not a height the wallet should pin.
+//! Public testnet endpoints, plus the parser for the retired pow-fork manifest.
+//! The height in a saved manifest is a record of one reset, not a height this
+//! tool should pin.
 
 use serde::Deserialize;
 
-/// `GET` this. A later reset replaces the body.
+/// Retired pow-fork manifest. Public testnet does not publish this document.
 pub const MANIFEST_URL: &str = "https://nu8.valargroup.dev/v1/network";
+
+pub const PUBLIC_TESTNET_LWD: &str = "https://testnet.fastz.cash:443";
+pub const PUBLIC_TESTNET_FAUCET: &str = "https://faucet.testnet.valargroup.dev/api/claim";
+pub const PUBLIC_TESTNET_RPC: &str = "http://127.0.0.1:18232";
+
+/// Public testnet. `nu8_height` is whatever the operator's node just reported.
+pub fn public_testnet(rpc: String, nu8_height: u32) -> BonsaiNetwork {
+    BonsaiNetwork {
+        name: "public testnet".to_string(),
+        generation: 3,
+        magic: String::new(),
+        nu8_height,
+        grpc: PUBLIC_TESTNET_LWD.to_string(),
+        rpc,
+        faucet: PUBLIC_TESTNET_FAUCET.to_string(),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BonsaiNetwork {
