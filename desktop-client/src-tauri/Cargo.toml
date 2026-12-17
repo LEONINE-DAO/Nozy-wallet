@@ -2,7 +2,7 @@
 
 [package]
 name = "nozywallet-desktop"
-version = "1.0.0-beta.13"
+version = "1.0.0-beta.14"
 edition = "2021"
 
 [dependencies]
@@ -22,6 +22,7 @@ zeaking = { path = "../../zeaking", features = ["lightwalletd"] }
 # both `links = "sqlite3"`. Desktop shells out to the `nozy-vote` helper binary instead.
 directories = "5"
 base64 = "0.23"
+getrandom = "0.2"
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }

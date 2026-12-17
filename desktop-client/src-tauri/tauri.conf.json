@@ -1,11 +1,11 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/schema.json",
   "productName": "NozyWallet",
-  "version": "1.0.0-beta.13",
+  "version": "1.0.0-beta.14",
   "identifier": "com.nozywallet.app",
   "build": {
-    "beforeDevCommand": "node scripts/stage-nozy-vote.mjs && npm run dev",
-    "beforeBuildCommand": "node scripts/stage-nozy-vote.mjs && npm run build",
+    "beforeDevCommand": "node scripts/stage-nozy-vote.mjs && node scripts/stage-nozy-bonsai.mjs && npm run dev",
+    "beforeBuildCommand": "node scripts/stage-nozy-vote.mjs && node scripts/stage-nozy-bonsai.mjs && npm run build",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../dist"
   },
@@ -28,7 +28,7 @@
     }
   },
   "bundle": {
-    "externalBin": ["binaries/nozy-vote"],
+    "externalBin": ["binaries/nozy-vote", "binaries/nozy-bonsai"],
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"

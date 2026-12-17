@@ -248,6 +248,33 @@ export interface SaplingStatusResponse {
   message: string;
 }
 
+/** Throwaway Bonsai tutest1 on the public testnet. Not the wallet seed. */
+export interface BonsaiDeskStatus {
+  enabled: boolean;
+  address: string;
+  txid: string;
+  confirmed_zatoshis: number;
+  pending_zatoshis: number;
+  confirmations: number;
+  spendable: boolean;
+  message: string;
+}
+
+export interface BonsaiFaucetResponse {
+  address: string;
+  txid: string;
+  value_zatoshis: number;
+  message: string;
+}
+
+export interface BonsaiSpendResponse {
+  txid: string;
+  recipient: string;
+  paid_zatoshis: number;
+  fee_zatoshis: number;
+  message: string;
+}
+
 /** NU8 testnet faucet coin on this wallet's transparent address. Hidden on mainnet. */
 export interface TestnetTransparentStatus {
   enabled: boolean;

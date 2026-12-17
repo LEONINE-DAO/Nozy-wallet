@@ -53,6 +53,9 @@ import {
   IronwoodBroadcastRequest,
   IronwoodBroadcastResponse,
   SaplingStatusResponse,
+  BonsaiDeskStatus,
+  BonsaiFaucetResponse,
+  BonsaiSpendResponse,
   TestnetTransparentStatus,
   TestnetFaucetResponse,
   TestnetShieldResponse,
@@ -296,6 +299,21 @@ export const walletApi = {
     request: SaplingShieldRequest = {}
   ): Promise<{ data: SaplingShieldResponse }> => {
     const result = await invoke<SaplingShieldResponse>("shield_sapling", { request });
+    return { data: result };
+  },
+
+  getBonsaiDeskStatus: async (): Promise<{ data: BonsaiDeskStatus }> => {
+    const result = await invoke<BonsaiDeskStatus>("get_bonsai_desk_status");
+    return { data: result };
+  },
+
+  requestBonsaiFaucet: async (): Promise<{ data: BonsaiFaucetResponse }> => {
+    const result = await invoke<BonsaiFaucetResponse>("request_bonsai_faucet");
+    return { data: result };
+  },
+
+  spendBonsaiFaucet: async (): Promise<{ data: BonsaiSpendResponse }> => {
+    const result = await invoke<BonsaiSpendResponse>("spend_bonsai_faucet");
     return { data: result };
   },
 

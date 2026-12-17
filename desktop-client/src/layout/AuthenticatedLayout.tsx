@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Header, TabId } from "../components/Header";
 import { SyncStatusBanner } from "../components/SyncStatusBanner";
 import { HomePage } from "../pages/Home";
+import { AgentDeskPage } from "../pages/AgentDesk";
 import { SendPage } from "../pages/Send";
 import { SettingsPage } from "../pages/Settings";
 import { HistoryPage } from "../pages/History";
@@ -191,6 +192,7 @@ export function AuthenticatedLayout() {
             <div className="relative z-10 flex-1 min-h-0 overflow-y-auto">
               <div className="container mx-auto px-8 pt-8 pb-24 max-w-6xl">
                 {activeTab === "home" && <HomePage onNavigate={setActiveTab} />}
+                {activeTab === "agent" && <AgentDeskPage />}
                 {activeTab === "history" && <HistoryPage />}
                 {activeTab === "ironwood" && <IronwoodPage />}
                 {activeTab === "vote" &&

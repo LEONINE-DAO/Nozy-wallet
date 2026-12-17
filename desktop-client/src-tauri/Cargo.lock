@@ -3687,10 +3687,11 @@ dependencies = [
 
 [[package]]
 name = "nozywallet-desktop"
-version = "1.0.0-beta.13"
+version = "1.0.0-beta.14"
 dependencies = [
  "base64 0.23.1",
  "directories",
+ "getrandom 0.2.17",
  "hex",
  "indexmap 2.14.0",
  "nozy",

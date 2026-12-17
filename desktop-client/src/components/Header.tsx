@@ -1,5 +1,5 @@
 import React from "react";
-import { Home, History, Shield } from "@solar-icons/react";
+import { Home, History, Shield, User } from "@solar-icons/react";
 import { ProfileDropdown } from "./ProfileDropdown";
 import { Tooltip } from "./Tooltip";
 import {
@@ -12,6 +12,7 @@ import { cn } from "../lib/cn";
 
 export type TabId =
   | "home"
+  | "agent"
   | "history"
   | "ironwood"
   | "vote"
@@ -52,6 +53,17 @@ export function Header({ activeTab, onTabChange, showLabels }: HeaderProps) {
                   showLabel
                   active={activeTab === "home"}
                   onClick={() => onTabChange("home")}
+                />
+              </div>
+            </Tooltip>
+            <Tooltip content="Public testnet Bonsai address. These coins are not this wallet's ZEC." placement="bottom">
+              <div>
+                <HeaderItem
+                  icon={<User weight="Bold" />}
+                  label="Agent"
+                  showLabel
+                  active={activeTab === "agent"}
+                  onClick={() => onTabChange("agent")}
                 />
               </div>
             </Tooltip>

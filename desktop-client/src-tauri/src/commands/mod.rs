@@ -1,6 +1,7 @@
 pub mod address;
 pub mod address_book;
 pub mod backup;
+pub mod bonsai;
 pub mod config;
 pub mod cosign;
 pub mod crosslink;
@@ -24,6 +25,7 @@ pub mod wallet;
 pub use address::*;
 pub use address_book::*;
 pub use backup::*;
+pub use bonsai::*;
 pub use config::*;
 pub use cosign::*;
 pub use crosslink::*;
