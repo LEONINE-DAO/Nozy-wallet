@@ -1,6 +1,8 @@
 use crate::error::{NozyError, NozyResult};
-use crate::fee_policy::{estimate_orchard_send_fee_zatoshis, PilotSendOptions};
-use crate::{load_config, HDWallet, NoteScanner, WalletStorage, ZebraClient};
+use crate::fee_policy::{
+    estimate_orchard_batch_fee_zatoshis, estimate_orchard_send_fee_zatoshis, PilotSendOptions,
+};
+use crate::{load_config, HDWallet, NoteScanner, PaymentOutput, WalletStorage, ZebraClient};
 use dialoguer::Password;
 pub fn cached_unspent_balance_zatoshis() -> NozyResult<u64> {
     use crate::notes::{load_wallet_notes, wallet_unspent_balance_zatoshis};
@@ -379,6 +381,349 @@ pub async fn build_and_broadcast_transaction(
     }
 }
 
+/// Raw recipient entry parsed from `--to` or a CSV/JSON batch payment file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchPaymentInput {
+    pub recipient: String,
+    pub amount_zatoshis: u64,
+    pub memo: Option<String>,
+}
+
+/// Parse a decimal ZEC string (up to 8 fractional digits) into zatoshis without float drift.
+pub fn parse_zec_str_to_zatoshis(raw: &str) -> NozyResult<u64> {
+    const MAX_ZEC_ZATOSHIS: u64 = 21_000_000 * 100_000_000;
+    let s = raw.trim();
+    if s.is_empty() || s.starts_with('-') || s.starts_with('+') {
+        return Err(NozyError::InvalidInput(format!(
+            "Invalid ZEC amount '{raw}': expected a positive decimal number"
+        )));
+    }
+    let (whole_str, frac_str) = match s.split_once('.') {
+        Some((w, f)) => {
+            if f.contains('.') || f.is_empty() {
+                return Err(NozyError::InvalidInput(format!(
+                    "Invalid ZEC amount '{raw}'"
+                )));
+            }
+            (w, f)
+        }
+        None => (s, ""),
+    };
+    if whole_str.is_empty()
+        || !whole_str.bytes().all(|b| b.is_ascii_digit())
+        || !frac_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(NozyError::InvalidInput(format!(
+            "Invalid ZEC amount '{raw}'"
+        )));
+    }
+    if frac_str.len() > 8 {
+        return Err(NozyError::InvalidInput(format!(
+            "Invalid ZEC amount '{raw}': maximum 8 decimal places"
+        )));
+    }
+    let whole: u64 = whole_str
+        .parse()
+        .map_err(|_| NozyError::InvalidInput(format!("ZEC amount '{raw}' is out of range")))?;
+    let mut frac_padded = String::with_capacity(8);
+    frac_padded.push_str(frac_str);
+    while frac_padded.len() < 8 {
+        frac_padded.push('0');
+    }
+    let frac: u64 = frac_padded
+        .parse()
+        .map_err(|_| NozyError::InvalidInput(format!("Invalid ZEC amount '{raw}'")))?;
+    let total = whole
+        .checked_mul(100_000_000)
+        .and_then(|v| v.checked_add(frac))
+        .ok_or_else(|| NozyError::InvalidInput(format!("ZEC amount '{raw}' is out of range")))?;
+    if total == 0 || total > MAX_ZEC_ZATOSHIS {
+        return Err(NozyError::InvalidInput(format!(
+            "ZEC amount '{raw}' must be greater than 0 and at most 21000000 ZEC"
+        )));
+    }
+    Ok(total)
+}
+
+/// Parse one `--to RECIPIENT=AMOUNT[:MEMO]` CLI argument.
+pub fn parse_batch_payment_spec(spec: &str) -> NozyResult<BatchPaymentInput> {
+    let (recipient_raw, rest) = spec.split_once('=').ok_or_else(|| {
+        NozyError::InvalidInput(format!(
+            "Invalid --to entry '{spec}': expected RECIPIENT=AMOUNT or RECIPIENT=AMOUNT:MEMO"
+        ))
+    })?;
+    let recipient = recipient_raw.trim();
+    if recipient.is_empty() {
+        return Err(NozyError::InvalidInput(format!(
+            "Invalid --to entry '{spec}': recipient is empty"
+        )));
+    }
+    let (amount_raw, memo) = match rest.split_once(':') {
+        Some((amt, m)) => {
+            let trimmed = m.trim();
+            (
+                amt,
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                },
+            )
+        }
+        None => (rest, None),
+    };
+    let amount_zatoshis = parse_zec_str_to_zatoshis(amount_raw)?;
+    Ok(BatchPaymentInput {
+        recipient: recipient.to_string(),
+        amount_zatoshis,
+        memo,
+    })
+}
+
+/// Parse a batch payment file in either JSON array or CSV (`address,amount[,memo]`) format.
+pub fn parse_batch_payment_content(
+    content: &str,
+    is_json_hint: bool,
+) -> NozyResult<Vec<BatchPaymentInput>> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return Err(NozyError::InvalidInput(
+            "Batch payment file is empty.".into(),
+        ));
+    }
+    if is_json_hint || trimmed.starts_with('[') {
+        let items: Vec<serde_json::Value> = serde_json::from_str(trimmed).map_err(|e| {
+            NozyError::InvalidInput(format!("Invalid JSON batch payment file: {e}"))
+        })?;
+        let mut out = Vec::with_capacity(items.len());
+        for (idx, item) in items.iter().enumerate() {
+            let pos = idx + 1;
+            let obj = item.as_object().ok_or_else(|| {
+                NozyError::InvalidInput(format!("JSON entry #{pos} must be an object"))
+            })?;
+            let recipient = obj
+                .get("recipient")
+                .or_else(|| obj.get("address"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    NozyError::InvalidInput(format!(
+                        "JSON entry #{pos} is missing 'recipient' (or 'address')"
+                    ))
+                })?
+                .to_string();
+            let amount_zatoshis = if let Some(zats_val) = obj.get("amount_zatoshis") {
+                let zats = zats_val.as_u64().ok_or_else(|| {
+                    NozyError::InvalidInput(format!(
+                        "JSON entry #{pos} 'amount_zatoshis' must be a positive integer"
+                    ))
+                })?;
+                if zats == 0 || zats > 21_000_000 * 100_000_000 {
+                    return Err(NozyError::InvalidInput(format!(
+                        "JSON entry #{pos} 'amount_zatoshis' is out of range"
+                    )));
+                }
+                zats
+            } else if let Some(amt_val) = obj.get("amount").or_else(|| obj.get("amount_zec")) {
+                if let Some(s) = amt_val.as_str() {
+                    parse_zec_str_to_zatoshis(s)?
+                } else if let Some(f) = amt_val.as_f64() {
+                    crate::input_validation::zec_to_zatoshis_exact(f)?
+                } else {
+                    return Err(NozyError::InvalidInput(format!(
+                        "JSON entry #{pos} 'amount' must be a number or decimal string"
+                    )));
+                }
+            } else {
+                return Err(NozyError::InvalidInput(format!(
+                    "JSON entry #{pos} is missing 'amount' or 'amount_zatoshis'"
+                )));
+            };
+            let memo = obj
+                .get("memo")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            out.push(BatchPaymentInput {
+                recipient,
+                amount_zatoshis,
+                memo,
+            });
+        }
+        return Ok(out);
+    }
+
+    let mut out = Vec::new();
+    for (line_idx, raw_line) in content.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.splitn(3, ',');
+        let col1 = parts.next().unwrap_or("").trim().trim_matches('"');
+        if out.is_empty() && matches!(col1.to_ascii_lowercase().as_str(), "address" | "recipient") {
+            continue;
+        }
+        let col2 = parts
+            .next()
+            .ok_or_else(|| {
+                NozyError::InvalidInput(format!(
+                    "CSV line {}: expected address,amount[,memo]",
+                    line_idx + 1
+                ))
+            })?
+            .trim()
+            .trim_matches('"');
+        if col1.is_empty() {
+            return Err(NozyError::InvalidInput(format!(
+                "CSV line {}: recipient is empty",
+                line_idx + 1
+            )));
+        }
+        let amount_zatoshis = parse_zec_str_to_zatoshis(col2)?;
+        let memo = parts
+            .next()
+            .map(|m| {
+                let t = m.trim();
+                let unquoted = if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+                    &t[1..t.len() - 1]
+                } else {
+                    t
+                };
+                unquoted.replace("\"\"", "\"")
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        out.push(BatchPaymentInput {
+            recipient: col1.to_string(),
+            amount_zatoshis,
+            memo,
+        });
+    }
+    Ok(out)
+}
+
+/// Read and parse a CSV or JSON batch payment file from disk.
+pub fn parse_batch_payment_file(path: &std::path::Path) -> NozyResult<Vec<BatchPaymentInput>> {
+    let content = std::fs::read_to_string(path).map_err(|e| {
+        NozyError::InvalidInput(format!(
+            "Could not read batch file '{}': {e}",
+            path.display()
+        ))
+    })?;
+    let is_json = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    parse_batch_payment_content(&content, is_json)
+}
+
+/// Build, broadcast, mark spent notes, and record a multi-recipient shielded transaction.
+/// Returns `(txid, fee_zatoshis)`.
+pub async fn build_and_broadcast_batch_transaction(
+    zebra_client: &ZebraClient,
+    spendable_notes: &[crate::SpendableNote],
+    outputs: &[PaymentOutput],
+    fee_zatoshis: Option<u64>,
+    enable_broadcast: bool,
+    zebra_url: &str,
+    pilot: PilotSendOptions,
+) -> NozyResult<(String, u64)> {
+    if outputs.is_empty() {
+        return Err(NozyError::InvalidInput(
+            "Batch send requires at least one recipient.".into(),
+        ));
+    }
+    let max_memo_len = outputs
+        .iter()
+        .filter_map(|o| o.memo.as_deref().map(<[u8]>::len))
+        .max()
+        .unwrap_or(0);
+    let block = zebra_client.fee_block_for_next_block().await;
+    let offered_fee = fee_zatoshis.unwrap_or_else(|| {
+        estimate_orchard_batch_fee_zatoshis(outputs.len(), max_memo_len, true, block)
+    });
+
+    use crate::transaction_history::{SentTransactionRecord, SentTransactionStorage};
+    use crate::ZcashTransactionBuilder;
+
+    let mut tx_builder = ZcashTransactionBuilder::new();
+    tx_builder.set_zebra_url(zebra_url);
+    if enable_broadcast {
+        tx_builder.enable_mainnet_broadcast();
+    }
+
+    crate::orchard_tx::warm_orchard_proving_key();
+
+    let transaction = tx_builder
+        .build_and_broadcast_batch_send_transaction(
+            zebra_client,
+            spendable_notes,
+            outputs,
+            offered_fee,
+            pilot,
+        )
+        .await?;
+
+    use crate::privacy_ui::show_transaction_privacy_summary;
+    show_transaction_privacy_summary();
+
+    if enable_broadcast {
+        use crate::privacy_ui::show_privacy_badge;
+        show_privacy_badge();
+        println!("✅ Batch transaction broadcast successfully!");
+        println!("🆔 Network TXID: {}", transaction.txid);
+
+        let tx_storage = SentTransactionStorage::new()?;
+        let spent_note_ids = transaction.spent_note_ids();
+        if !spent_note_ids.is_empty() {
+            if let Err(e) = crate::notes::mark_wallet_notes_spent_by_nullifier_hex(
+                &spent_note_ids,
+                Some(&transaction.txid),
+            ) {
+                eprintln!("Warning: could not mark spent notes locally: {e}");
+            }
+        }
+
+        let total_amount: u64 = outputs.iter().map(|o| o.amount_zatoshis).sum();
+        let summary_recipient = if outputs.len() == 1 {
+            outputs[0].address.clone()
+        } else {
+            format!(
+                "batch: {} recipients ({})",
+                outputs.len(),
+                outputs[0].address
+            )
+        };
+        let summary_memo =
+            Some(format!("batch payout ({} recipients)", outputs.len()).into_bytes());
+        let mut tx_record = SentTransactionRecord::new_pilot(
+            transaction.txid.clone(),
+            summary_recipient,
+            total_amount,
+            transaction.fee_zatoshis,
+            summary_memo,
+            spent_note_ids,
+            pilot.priority,
+            transaction.expiry_height,
+        );
+        tx_record.mark_broadcast();
+        tx_storage.save_transaction(tx_record)?;
+        if pilot.priority {
+            crate::pilot_metrics::record_priority_send();
+        }
+
+        println!("📝 Batch transaction saved to history - will track confirmations");
+        Ok((transaction.txid, transaction.fee_zatoshis))
+    } else {
+        Err(NozyError::InvalidOperation(
+            "Broadcasting disabled".to_string(),
+        ))
+    }
+}
+
 pub fn handle_insufficient_funds_error(error: &NozyError) {
     if is_insufficient_funds_error(&error.to_string()) {
         println!("💡 You don't have enough ZEC to send this amount.");
@@ -406,5 +751,47 @@ mod tests {
         assert!(is_insufficient_funds_error(
             "Insufficient Orchard funds: need 0.01000000 ZEC, have 0.00000000 ZEC"
         ));
+    }
+
+    #[test]
+    fn parses_batch_payment_specs_and_amounts() {
+        let a = parse_batch_payment_spec("u1alice=0.125").unwrap();
+        assert_eq!(a.recipient, "u1alice");
+        assert_eq!(a.amount_zatoshis, 12_500_000);
+        assert_eq!(a.memo, None);
+
+        let b = parse_batch_payment_spec("bob.zcash=1.00000001:invoice: #42").unwrap();
+        assert_eq!(b.recipient, "bob.zcash");
+        assert_eq!(b.amount_zatoshis, 100_000_001);
+        assert_eq!(b.memo.as_deref(), Some("invoice: #42"));
+
+        assert!(parse_batch_payment_spec("u1alice").is_err());
+        assert!(parse_batch_payment_spec("=0.1").is_err());
+        assert!(parse_batch_payment_spec("u1alice=0").is_err());
+        assert!(parse_batch_payment_spec("u1alice=0.000000001").is_err());
+        assert!(parse_batch_payment_spec("u1alice=-1").is_err());
+    }
+
+    #[test]
+    fn parses_batch_payment_csv_and_json() {
+        let csv = "# payroll\naddress,amount,memo\n\nu1a,0.5,\"thanks, team\"\nu1b,1.25\n";
+        let rows = parse_batch_payment_content(csv, false).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].recipient, "u1a");
+        assert_eq!(rows[0].amount_zatoshis, 50_000_000);
+        assert_eq!(rows[0].memo.as_deref(), Some("thanks, team"));
+        assert_eq!(rows[1].recipient, "u1b");
+        assert_eq!(rows[1].amount_zatoshis, 125_000_000);
+        assert_eq!(rows[1].memo, None);
+
+        let json = r#"[
+            {"recipient": "u1a", "amount": "0.1", "memo": "hi"},
+            {"address": "u1b", "amount_zatoshis": 250000}
+        ]"#;
+        let jrows = parse_batch_payment_content(json, true).unwrap();
+        assert_eq!(jrows.len(), 2);
+        assert_eq!(jrows[0].amount_zatoshis, 10_000_000);
+        assert_eq!(jrows[1].recipient, "u1b");
+        assert_eq!(jrows[1].amount_zatoshis, 250_000);
     }
 }
