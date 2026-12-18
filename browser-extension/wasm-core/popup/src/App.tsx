@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   extensionApi,
   getCompanionPrefs,
@@ -21,6 +21,7 @@ import { ActivityView } from "./components/ActivityView";
 import { ZebradRun, type SendRunPhase } from "./components/ZebradRun";
 import { SeedRevealCard } from "./components/SeedRevealCard";
 import { VoteView } from "./components/VoteView";
+import { BonsaiView } from "./components/BonsaiView";
 import { RheaView } from "./components/RheaView";
 import {
   Button,
@@ -491,6 +492,16 @@ function DashboardView({
           Send
         </Button>
       </div>
+
+      <button
+        type="button"
+        onClick={() => setView("bonsai")}
+        className="flex flex-col items-center gap-1 self-center rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-2.5 transition hover:border-white/25 hover:bg-white/[0.06]"
+        aria-label="Open Bonsai wallet"
+      >
+        <img src="./bonsai-desk.png" alt="" className="w-24 object-contain" />
+        <span className="text-[12px] font-semibold tracking-wide">Bonsai</span>
+      </button>
 
       <Card flush>
         <div className="px-3.5 py-2.5">
@@ -1353,36 +1364,112 @@ function WalletSyncPanel({
 }
 
 function ReceiveView({ status }: { status: WalletStatus | null }) {
+  const setView = useUiStore((s) => s.setView);
+  const [kind, setKind] = useState<"shielded" | "bonsai">("shielded");
+  const [bonsaiAddress, setBonsaiAddress] = useState("");
+  const [hasBonsai, setHasBonsai] = useState<boolean | null>(null);
+  const [bonsaiLoading, setBonsaiLoading] = useState(false);
+  const [bonsaiError, setBonsaiError] = useState("");
   const address = status?.address || "";
+
+  const loadBonsai = useCallback(async () => {
+    setBonsaiLoading(true);
+    setBonsaiError("");
+    try {
+      const res = await extensionApi.bonsaiDeskStatus();
+      setHasBonsai(res.hasWallet);
+      setBonsaiAddress(res.address || "");
+    } catch (err) {
+      setBonsaiError(err instanceof Error ? err.message : "Could not load Bonsai address.");
+    } finally {
+      setBonsaiLoading(false);
+    }
+  }, []);
+
+  const selectKind = (next: "shielded" | "bonsai") => {
+    setKind(next);
+    if (next === "bonsai" && hasBonsai === null && !bonsaiLoading) {
+      void loadBonsai();
+    }
+  };
+
   return (
     <Screen>
-      <img
-        className="nw-hero-logo nw-hero-logo--receive"
-        src="./logo.jpg"
-        alt="Nozy Wallet"
+      <SegmentedControl
+        value={kind}
+        onChange={selectKind}
+        options={[
+          { value: "shielded", label: "Shielded (u1)" },
+          { value: "bonsai", label: "Bonsai (tu1)" }
+        ]}
       />
 
-      <Card className="nw-receive flex flex-col items-center gap-3.5">
-        {address ? (
-          <div className="nw-receive__qr">
-            <QRCode value={address} size={200} bgColor="#ffffff" fgColor="#0b0b0e" />
-          </div>
-        ) : (
-          <EmptyState>No address yet — unlock and sync your wallet.</EmptyState>
-        )}
+      {kind === "shielded" ? (
+        <>
+          <img
+            className="nw-hero-logo nw-hero-logo--receive"
+            src="./logo.jpg"
+            alt="Nozy Wallet"
+          />
 
-        <div className="nw-receive__address nw-mono">{address || "—"}</div>
+          <Card className="nw-receive flex flex-col items-center gap-3.5">
+            {address ? (
+              <div className="nw-receive__qr">
+                <QRCode value={address} size={200} bgColor="#ffffff" fgColor="#0b0b0e" />
+              </div>
+            ) : (
+              <EmptyState>No address yet — unlock and sync your wallet.</EmptyState>
+            )}
 
-        <CopyButton value={address} label="Copy address" fullWidth variant="primary" />
-      </Card>
+            <div className="nw-receive__address nw-mono">{address || "—"}</div>
 
-        <Callout>
-        New payments show up in your balance automatically while this wallet is unlocked.
-        {status?.activeAccount?.name
-          ? ` This address is ${status.activeAccount.name} (account ${status.activeAccount.index}).`
-          : " This address is account 0."}{" "}
-        Account 0 matches Nozy Desktop Wallet 1 when you use the same recovery phrase.
-      </Callout>
+            <CopyButton value={address} label="Copy address" fullWidth variant="primary" />
+          </Card>
+
+          <Callout>
+            New payments show up in your balance automatically while this wallet is unlocked.
+            {status?.activeAccount?.name
+              ? ` This address is ${status.activeAccount.name} (account ${status.activeAccount.index}).`
+              : " This address is account 0."}{" "}
+            Account 0 matches Nozy Desktop Wallet 1 when you use the same recovery phrase.
+          </Callout>
+        </>
+      ) : hasBonsai === false ? (
+        <Card className="flex flex-col items-center gap-3 py-5 text-center">
+          <img src="./bonsai-desk.png" alt="Bonsai wallet" className="w-20 object-contain" />
+          <Hint>
+            Create or restore your separate Bonsai wallet first to reveal its mainnet tu1 address.
+          </Hint>
+          <Button variant="primary" fullWidth onClick={() => setView("bonsai")}>
+            Set up Bonsai wallet
+          </Button>
+        </Card>
+      ) : (
+        <>
+          <Card className="nw-receive flex flex-col items-center gap-3.5">
+            <Pill tone="accent">Mainnet Bonsai · starts with tu1</Pill>
+            {bonsaiAddress ? (
+              <div className="nw-receive__qr">
+                <QRCode value={bonsaiAddress} size={200} bgColor="#ffffff" fgColor="#0b0b0e" />
+              </div>
+            ) : (
+              <EmptyState>
+                {bonsaiLoading ? "Loading Bonsai address…" : "Could not load Bonsai address."}
+              </EmptyState>
+            )}
+
+            <div className="nw-receive__address nw-mono">{bonsaiAddress || "—"}</div>
+
+            <CopyButton value={bonsaiAddress} label="Copy address" fullWidth variant="primary" />
+          </Card>
+
+          {bonsaiError ? <Callout tone="danger">{bonsaiError}</Callout> : null}
+          <Callout>
+            Send from an NU8 / Bonsai-capable wallet. This belongs to your separate Bonsai wallet,
+            not your main u1 shielded wallet. Amounts are public.
+          </Callout>
+        </>
+      )}
     </Screen>
   );
 }
@@ -2601,6 +2688,7 @@ export function App() {
       {view === "receive" && <ReceiveView status={status} />}
       {view === "companion" && <CompanionView />}
       {view === "vote" && <VoteView />}
+      {view === "bonsai" && <BonsaiView />}
       {view === "crosslink" && <CrosslinkComingSoon />}
       {view === "rhea" && <RheaView />}
       {view === "browser" && <BrowserView />}

@@ -4,7 +4,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum BonsaiError {
-    #[error("a Bonsai seed is 32 bytes")]
+    #[error("a Bonsai seed is 32 to 252 bytes")]
     SeedLength,
     #[error("Bonsai key derivation failed: {0}")]
     Signer(String),

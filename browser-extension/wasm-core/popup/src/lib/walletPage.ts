@@ -12,7 +12,8 @@ const PAGE_VIEWS: PopupView[] = [
   "companion",
   "browser",
   "activity",
-  "rhea"
+  "rhea",
+  "bonsai"
 ];
 
 export function isFullPage(): boolean {

@@ -166,7 +166,7 @@ pub fn spend_coin(
     let secret = SecretVec::new(seed.to_vec());
     let mut signer = SeedPqSigner::new(
         &secret,
-        &ForkAt { nu8_height },
+        &ForkAt::main(nu8_height),
         BlockHeight::from_u32(target_height),
     )
     .map_err(|err| BonsaiError::Signer(err.to_string()))?;
@@ -507,7 +507,7 @@ fn sign_funded(
     let secret = SecretVec::new(seed.to_vec());
     let mut signer = SeedPqSigner::new(
         &secret,
-        &ForkAt { nu8_height },
+        &ForkAt::main(nu8_height),
         BlockHeight::from_u32(target_height),
     )
     .map_err(|err| BonsaiError::Signer(err.to_string()))?;
@@ -577,7 +577,7 @@ fn funded(
     outputs: &[([u8; 32], u64)],
 ) -> Result<Builder<ForkAt, ()>, BonsaiError> {
     let mut builder = Builder::new(
-        ForkAt { nu8_height },
+        ForkAt::main(nu8_height),
         BlockHeight::from_u32(target_height),
         BuildConfig::Standard {
             sapling_anchor: None,
@@ -635,7 +635,7 @@ mod tests {
         let signed = spend_coin(&seed, height, height + 10, &coin, 0, 1).unwrap();
         assert!(signed.paid_zatoshis > 0);
         assert!(signed.fee_zatoshis < coin.value_zatoshis);
-        assert!(signed.recipient.starts_with("tutest1"));
+        assert!(signed.recipient.starts_with("tu1"));
         assert_ne!(signed.recipient, from.address);
 
         let parsed = Transaction::read(std::io::Cursor::new(&signed.raw), BranchId::Nu8).unwrap();

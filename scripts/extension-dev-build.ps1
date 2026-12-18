@@ -32,6 +32,15 @@ try {
     Write-Host "-> wasm-pack build" -ForegroundColor Yellow
     & wasm-pack build --target web --out-dir ../wasm/pkg --release
     if ($LASTEXITCODE -ne 0) { throw "wasm-pack failed ($LASTEXITCODE)" }
+    $bonsai = Join-Path $repoRoot "nozy-bonsai"
+    Push-Location $bonsai
+    try {
+        Write-Host "-> wasm-pack build nozy-bonsai" -ForegroundColor Yellow
+        & wasm-pack build --target web --out-dir ..\browser-extension\wasm-bonsai\pkg --release
+        if ($LASTEXITCODE -ne 0) { throw "bonsai wasm-pack failed ($LASTEXITCODE)" }
+    } finally {
+        Pop-Location
+    }
 } finally {
     Pop-Location
 }

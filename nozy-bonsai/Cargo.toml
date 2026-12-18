@@ -9,7 +9,7 @@ publish = false
 [lib]
 name = "nozy_bonsai"
 path = "src/lib.rs"
-crate-type = ["rlib", "staticlib"]
+crate-type = ["cdylib", "rlib", "staticlib"]
 
 [[bin]]
 name = "nozy-bonsai"
@@ -19,7 +19,6 @@ path = "src/main.rs"
 hex = "0.4"
 orchard = { package = "zakura-orchard", version = "7.0.0-alpha.8", default-features = false, features = ["std", "backend-halo2"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
 rand = "0.10"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 sapling = { package = "zakura-sapling-crypto", version = "7.0.0-alpha.8", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
 secrecy = "0.8"
 serde = { version = "1", features = ["derive"] }
@@ -33,3 +32,18 @@ zcash_address = { package = "zakura-address", version = "7.0.0-alpha.8", default
 zcash_keys = { package = "zakura-keys", version = "7.0.0-alpha.8", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
 zcash_protocol = { package = "zakura-protocol", version = "7.0.0-alpha.8", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
 transparent = { package = "zakura-transparent", version = "7.0.0-alpha.8", default-features = false, features = ["std"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
+
+# JSON-RPC and the faucet stay in the native helper. The browser signer does not link them.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+secp256k1 = { version = "0.33", default-features = false, features = ["alloc"] }
+transparent = { package = "zakura-transparent", version = "7.0.0-alpha.8", default-features = false, features = ["std", "transparent-inputs"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
+zcash_primitives = { package = "zakura-primitives", version = "7.0.0-alpha.8", default-features = false, features = ["std", "pczt", "backend-halo2", "transparent-inputs"], git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
+zcash_script = { package = "zakura-zcash-script", version = "0.0.4-alpha.8", default-features = false, git = "https://github.com/zakura-core/common.git", rev = "c5019da0691e9da47372cb8f94c1bde15d5b10f1" }
+
+# Second WASM for the extension. It is not linked into the Ironwood wallet module.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bip39 = { version = "2.2", default-features = false, features = ["std"] }
+getrandom = { version = "0.2", features = ["js"] }
+getrandom_wasm = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "0.2"

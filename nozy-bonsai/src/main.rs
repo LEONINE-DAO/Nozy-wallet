@@ -1,9 +1,9 @@
-//! Throwaway Bonsai receiver. Do not pass a seed that holds real funds.
+//! Mainnet Bonsai receiver. The seed is the wallet seed and is not printed.
 
 use nozy_bonsai::{
-    block_count, broadcast, coin_paying, nu8_activation_height, public_testnet, raw_transaction,
-    receive_address, receive_commitment, request_grant, spend_coin, BonsaiNetwork,
-    PUBLIC_TESTNET_RPC, SPENDABLE_CONFIRMATIONS,
+    block_count, broadcast, coin_paying, nu8_activation_height, public_mainnet, raw_transaction,
+    receive_address, receive_commitment, spend_coin, spend_payment, watch_transaction,
+    BonsaiNetwork, PUBLIC_TESTNET_RPC, SPENDABLE_CONFIRMATIONS,
 };
 use std::env;
 use std::process::ExitCode;
@@ -24,7 +24,7 @@ fn run() -> Result<(), String> {
         Some("manifest") => {
             let rpc = rpc_from_env();
             let height = nu8_activation_height(&rpc).unwrap_or(0);
-            let network = public_testnet(rpc.clone(), height);
+            let network = public_mainnet(height);
             print_network(&network);
             if height == 0 {
                 eprintln!(
@@ -39,25 +39,15 @@ fn run() -> Result<(), String> {
             let address = receive_address(&seed, network.nu8_height).map_err(|err| err.to_string())?;
             println!("{address}");
             eprintln!(
-                "generation {} {} at NU8 height {}. Throwaway seed only.",
+                "generation {} {} at NU8 height {}.",
                 network.generation, network.name, network.nu8_height
             );
             Ok(())
         }
-        Some("faucet") => {
-            let network = load_network()?;
-            let seed = seed_from_env()?;
-            let address = receive_address(&seed, network.nu8_height).map_err(|err| err.to_string())?;
-            let grant = request_grant(&network.faucet, &address).map_err(|err| err.to_string())?;
-            println!("address: {}", address);
-            println!("txid:    {}", grant.txid);
-            println!("zatoshis: {}", grant.value_zatoshis);
-            eprintln!(
-                "generation {} {}. The coin spends after {} confirmations. Throwaway seed only.",
-                network.generation, network.name, SPENDABLE_CONFIRMATIONS
-            );
-            Ok(())
-        }
+        Some("faucet") => Err(
+            "Mainnet has no Bonsai faucet. Send ZEC to the tu address, then pay with nozy-bonsai pay."
+                .into(),
+        ),
         Some("spend") => {
             let txid = args
                 .next()
@@ -88,8 +78,87 @@ fn run() -> Result<(), String> {
             println!("zatoshis:   {}", signed.paid_zatoshis);
             println!("fee:        {}", signed.fee_zatoshis);
             eprintln!(
-                "generation {} {} ZIP 248 v7. Throwaway seed only.",
+                "generation {} {} ZIP 248 v7.",
                 network.generation, network.name
+            );
+            Ok(())
+        }
+        Some("watch") => {
+            let raw_hex = args
+                .next()
+                .ok_or_else(|| "usage: nozy-bonsai watch <raw-tx-hex>".to_string())?;
+            let network = load_network()?;
+            let seed = seed_from_env()?;
+            let raw = hex::decode(raw_hex.trim())
+                .map_err(|_| "the transaction hex could not be read".to_string())?;
+            let commitment =
+                receive_commitment(&seed, network.nu8_height).map_err(|err| err.to_string())?;
+            let watched = watch_transaction(&raw, &commitment).map_err(|err| err.to_string())?;
+            let received = watched
+                .received
+                .iter()
+                .map(|output| {
+                    format!(
+                        "{{\"txid\":\"{}\",\"vout\":{},\"zatoshis\":{},\"outpoint\":\"{}\"}}",
+                        output.txid, output.vout, output.zatoshis, output.outpoint
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            let spent = watched
+                .spent
+                .iter()
+                .map(|input| format!("{{\"outpoint\":\"{}\"}}", input.outpoint))
+                .collect::<Vec<_>>()
+                .join(",");
+            println!(
+                "{{\"txid\":\"{}\",\"received\":[{received}],\"spent\":[{spent}]}}",
+                watched.txid
+            );
+            Ok(())
+        }
+        Some("pay") => {
+            let raw_hex = args
+                .next()
+                .ok_or_else(|| "usage: nozy-bonsai pay <raw-tx-hex> <tu-address> <zatoshis>".to_string())?;
+            let recipient = args
+                .next()
+                .ok_or_else(|| "usage: nozy-bonsai pay <raw-tx-hex> <tu-address> <zatoshis>".to_string())?;
+            let amount = args
+                .next()
+                .ok_or_else(|| "usage: nozy-bonsai pay <raw-tx-hex> <tu-address> <zatoshis>".to_string())?
+                .parse::<u64>()
+                .map_err(|_| "the amount is zatoshis".to_string())?;
+            let network = load_network()?;
+            let seed = seed_from_env()?;
+            let raw = hex::decode(raw_hex.trim())
+                .map_err(|_| "the transaction hex could not be read".to_string())?;
+            let target = env::var("NOZY_BONSAI_TARGET_HEIGHT")
+                .map_err(|_| "set NOZY_BONSAI_TARGET_HEIGHT to the next block height".to_string())?
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| "NOZY_BONSAI_TARGET_HEIGHT is a block height".to_string())?;
+            let commitment =
+                receive_commitment(&seed, network.nu8_height).map_err(|err| err.to_string())?;
+            let coin = coin_paying(&raw, &commitment).map_err(|err| err.to_string())?;
+            let signed = spend_payment(
+                &seed,
+                network.nu8_height,
+                target,
+                &coin,
+                0,
+                &recipient,
+                amount,
+            )
+            .map_err(|err| err.to_string())?;
+            println!(
+                "{{\"txid\":\"{}\",\"recipient\":\"{}\",\"paidZatoshis\":{},\"feeZatoshis\":{},\"changeZatoshis\":{},\"rawHex\":\"{}\"}}",
+                signed.txid,
+                signed.recipient,
+                signed.paid_zatoshis,
+                signed.fee_zatoshis,
+                signed.change_zatoshis,
+                hex::encode(signed.raw)
             );
             Ok(())
         }
@@ -121,16 +190,16 @@ fn run() -> Result<(), String> {
                 hex::encode(signed.raw)
             );
             eprintln!(
-                "generation {} {} ZIP 248 v7. Signed only. Throwaway seed only.",
+                "generation {} {} ZIP 248 v7. Signed only. Not broadcast.",
                 network.generation, network.name
             );
             Ok(())
         }
         _ => Err(
-            "usage: nozy-bonsai manifest | nozy-bonsai address | nozy-bonsai faucet | nozy-bonsai spend <faucet-txid> | nozy-bonsai sign <raw-tx-hex>\n\
-             address, faucet, spend, and sign read NOZY_BONSAI_SEED_HEX (64 hex characters) and do not print it.\n\
-             sign also reads NOZY_BONSAI_TARGET_HEIGHT and prints the signed transaction. It does not broadcast.\n\
-             NOZY_BONSAI_RPC defaults to http://127.0.0.1:18232. NOZY_BONSAI_NU8_HEIGHT overrides the node's activation height."
+            "usage: nozy-bonsai manifest | nozy-bonsai address | nozy-bonsai watch <raw-tx-hex> | nozy-bonsai pay <raw-tx-hex> <tu-address> <zatoshis> | nozy-bonsai sign <raw-tx-hex>\n\
+             address, watch, pay, and sign read NOZY_BONSAI_SEED_HEX and do not print it.\n\
+             pay and sign also read NOZY_BONSAI_TARGET_HEIGHT. They print a signed transaction and do not broadcast.\n\
+             NOZY_BONSAI_NU8_HEIGHT is the activation height lightwalletd reported. Mainnet has no public JSON-RPC."
                 .into(),
         ),
     }
@@ -160,23 +229,23 @@ fn load_network() -> Result<BonsaiNetwork, String> {
             )
         })?
     };
-    if height <= 4_134_000 {
-        return Err("NU8 height must be above the previous public testnet upgrade".into());
+    if height <= 3_543_405 {
+        return Err("NU8 height must be above the previous mainnet upgrade".into());
     }
-    Ok(public_testnet(rpc, height))
+    let _ = rpc;
+    Ok(public_mainnet(height))
 }
 
 fn rpc_from_env() -> String {
     env::var("NOZY_BONSAI_RPC").unwrap_or_else(|_| PUBLIC_TESTNET_RPC.to_string())
 }
 
-fn seed_from_env() -> Result<[u8; 32], String> {
-    let hex_seed = env::var("NOZY_BONSAI_SEED_HEX").map_err(|_| {
-        "set NOZY_BONSAI_SEED_HEX to 64 hex characters from a throwaway seed".to_string()
-    })?;
+fn seed_from_env() -> Result<Vec<u8>, String> {
+    let hex_seed = env::var("NOZY_BONSAI_SEED_HEX")
+        .map_err(|_| "set NOZY_BONSAI_SEED_HEX to the wallet seed, hex encoded".to_string())?;
     let bytes = hex::decode(hex_seed.trim()).map_err(|err| format!("seed hex: {err}"))?;
-    let seed: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| "NOZY_BONSAI_SEED_HEX must be exactly 32 bytes".to_string())?;
-    Ok(seed)
+    if !(32..=252).contains(&bytes.len()) {
+        return Err("NOZY_BONSAI_SEED_HEX must be 32 to 252 bytes".into());
+    }
+    Ok(bytes)
 }

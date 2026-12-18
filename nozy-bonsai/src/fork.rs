@@ -7,12 +7,23 @@ use zcash_protocol::consensus::{BlockHeight, NetworkType, NetworkUpgrade, Parame
 
 #[derive(Clone)]
 pub(crate) struct ForkAt {
+    network: NetworkType,
     pub(crate) nu8_height: u32,
+}
+
+impl ForkAt {
+    /// Mainnet. NU8 is live, and this helper derives mainnet Bonsai keys.
+    pub(crate) fn main(nu8_height: u32) -> Self {
+        Self {
+            network: NetworkType::Main,
+            nu8_height,
+        }
+    }
 }
 
 impl Parameters for ForkAt {
     fn network_type(&self) -> NetworkType {
-        NetworkType::Test
+        self.network
     }
 
     fn activation_height(&self, upgrade: NetworkUpgrade) -> Option<BlockHeight> {
