@@ -11,6 +11,22 @@ pub const PUBLIC_TESTNET_LWD: &str = "https://testnet.fastz.cash:443";
 pub const PUBLIC_TESTNET_FAUCET: &str = "https://faucet.testnet.valargroup.dev/api/claim";
 pub const PUBLIC_TESTNET_RPC: &str = "http://127.0.0.1:18232";
 
+/// Mainnet compact sync. There is no public mainnet JSON-RPC.
+pub const MAINNET_LWD: &str = "https://rpc.fastz.cash:443";
+
+/// Mainnet. `nu8_height` is the activation height lightwalletd just reported.
+pub fn public_mainnet(nu8_height: u32) -> BonsaiNetwork {
+    BonsaiNetwork {
+        name: "mainnet".to_string(),
+        generation: 3,
+        magic: String::new(),
+        nu8_height,
+        grpc: MAINNET_LWD.to_string(),
+        rpc: String::new(),
+        faucet: String::new(),
+    }
+}
+
 /// Public testnet. `nu8_height` is whatever the operator's node just reported.
 pub fn public_testnet(rpc: String, nu8_height: u32) -> BonsaiNetwork {
     BonsaiNetwork {

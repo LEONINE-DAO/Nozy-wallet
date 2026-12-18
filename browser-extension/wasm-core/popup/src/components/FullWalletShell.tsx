@@ -19,6 +19,7 @@ const WALLET_LINKS: Array<{ view: PopupView; label: string; icon: IconName }> = 
   { view: "receive", label: "Receive", icon: "receive" },
   { view: "activity", label: "Activity", icon: "list" },
   { view: "vote", label: "CoinHolder vote", icon: "vote" },
+  { view: "bonsai", label: "Bonsai wallet", icon: "shield" },
   { view: "companion", label: "Local API", icon: "grid" },
   { view: "settings", label: "Settings", icon: "settings" }
 ];
@@ -28,6 +29,7 @@ const PAGE_TITLES: Partial<Record<PopupView, string>> = {
   receive: "Receive",
   activity: "Activity",
   vote: "CoinHolder vote",
+  bonsai: "Bonsai wallet",
   companion: "Local API",
   settings: "Settings",
   browser: "Browser",

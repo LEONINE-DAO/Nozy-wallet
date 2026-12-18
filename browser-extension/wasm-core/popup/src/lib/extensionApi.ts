@@ -38,6 +38,25 @@ export type WalletStatus = {
   autoLockMs?: number;
 };
 
+export type BonsaiDeskStatus = {
+  hasWallet: boolean;
+  enabled: boolean;
+  address: string;
+  confirmedZatoshis: number;
+  pendingZatoshis: number;
+  confirmations: number;
+  spendable: boolean;
+  message: string;
+};
+
+export type BonsaiSpendResult = {
+  txid: string;
+  recipient: string;
+  paidZatoshis: number;
+  feeZatoshis: number;
+  message: string;
+};
+
 export type TxStateEntry = {
   id: string;
   txid: string | null;
@@ -951,7 +970,24 @@ export const extensionApi = {
       lightd: unknown;
       lightd_error: string | null;
       ok: boolean;
-    }>({ method: "probe_lwd_mixnet_proxy", params: params ?? {} })
+    }>({ method: "probe_lwd_mixnet_proxy", params: params ?? {} }),
+
+  bonsaiDeskStatus: () => sendMessage<BonsaiDeskStatus>({ method: "bonsai_desk_status" }),
+
+  bonsaiWalletGenerate: () => sendMessage<{ mnemonic: string }>({ method: "bonsai_wallet_generate" }),
+
+  bonsaiWalletSave: (mnemonic: string) =>
+    sendMessage<boolean>({ method: "bonsai_wallet_save", params: { mnemonic } }),
+
+  bonsaiWalletReveal: () => sendMessage<{ mnemonic: string }>({ method: "bonsai_wallet_reveal" }),
+
+  bonsaiWalletRemove: () => sendMessage<boolean>({ method: "bonsai_wallet_remove" }),
+
+  bonsaiDeskPay: (recipient: string, amountZatoshis: string) =>
+    sendMessage<BonsaiSpendResult>({
+      method: "bonsai_desk_pay",
+      params: { recipient, amountZatoshis }
+    })
 };
 
 const STORAGE_COMPANION_BASE = "nozy_companion_base_url";

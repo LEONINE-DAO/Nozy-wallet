@@ -18,25 +18,29 @@ pub(crate) struct Derived {
     pub(crate) address: String,
 }
 
-/// `tutest1` for this throwaway seed at the NU8 height the caller just learned.
+/// Mainnet `tu` address for this seed at the NU8 height the caller just learned.
 pub fn receive_address(seed: &[u8], nu8_height: u32) -> Result<String, BonsaiError> {
     Ok(external_key(seed, nu8_height, 0)?.address)
 }
 
-/// The format-0 commitment inside that `tutest1`.
+/// The format-0 commitment inside that mainnet `tu` address.
 pub fn receive_commitment(seed: &[u8], nu8_height: u32) -> Result<[u8; 32], BonsaiError> {
     Ok(external_key(seed, nu8_height, 0)?.commitment)
 }
 
-/// The Bonsai commitment inside a testnet `tutest1` address.
-///
-/// Mainnet encoding stays out until that address format is published.
+/// The Bonsai commitment inside a mainnet `tu` address.
 pub fn commitment_of_address(address: &str) -> Result<[u8; 32], BonsaiError> {
-    let parsed = ZcashAddress::try_from_encoded(address.trim()).map_err(|_| {
-        BonsaiError::Spend("Enter a testnet Bonsai address that starts with tutest1.".into())
+    let trimmed = address.trim();
+    if trimmed.starts_with("tutest") || trimmed.starts_with("tureg") {
+        return Err(BonsaiError::Spend(
+            "That is a testnet address. Mainnet Bonsai addresses start with tu1.".into(),
+        ));
+    }
+    let parsed = ZcashAddress::try_from_encoded(trimmed).map_err(|_| {
+        BonsaiError::Spend("Enter a mainnet Bonsai address that starts with tu1.".into())
     })?;
     let receiver = parsed
-        .convert_if_network::<BonsaiCommitment>(NetworkType::Test)
+        .convert_if_network::<BonsaiCommitment>(NetworkType::Main)
         .map_err(|err| BonsaiError::Spend(err.to_string()))?;
     Ok(receiver.0)
 }
@@ -69,11 +73,11 @@ pub(crate) fn external_key(
     nu8_height: u32,
     index: u32,
 ) -> Result<Derived, BonsaiError> {
-    if seed.len() != 32 {
+    if !(32..=252).contains(&seed.len()) {
         return Err(BonsaiError::SeedLength);
     }
     let secret = SecretVec::new(seed.to_vec());
-    let params = ForkAt { nu8_height };
+    let params = ForkAt::main(nu8_height);
     let target = BlockHeight::from_u32(nu8_height);
     let mut signer = SeedPqSigner::new(&secret, &params, target)
         .map_err(|err| BonsaiError::Signer(err.to_string()))?;
@@ -97,7 +101,7 @@ pub(crate) fn external_key(
         origin: record.origin,
         public_key: record.public_key,
         commitment,
-        address: unified.to_zcash_address(NetworkType::Test).to_string(),
+        address: unified.to_zcash_address(NetworkType::Main).to_string(),
     })
 }
 
@@ -109,13 +113,22 @@ mod tests {
     fn throwaway_seed_encodes_a_testnet_bonsai_address() {
         let address = receive_address(&[7u8; 32], 4_720_144).unwrap();
         assert!(
-            address.starts_with("tutest1"),
-            "generation 3 testnet receiver, got {address}"
+            address.starts_with("tu1"),
+            "generation 3 mainnet receiver, got {address}"
         );
     }
 
     #[test]
     fn rejects_a_short_seed() {
         assert!(receive_address(&[1, 2, 3], 4_720_144).is_err());
+    }
+
+    #[test]
+    fn a_wallet_seed_encodes_a_mainnet_bonsai_address() {
+        let address = receive_address(&[7u8; 64], 4_720_144).unwrap();
+        assert!(
+            address.starts_with("tu1"),
+            "wallet seed receiver, got {address}"
+        );
     }
 }

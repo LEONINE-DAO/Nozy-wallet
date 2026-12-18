@@ -2,7 +2,7 @@ import type { PopupView } from "../store/uiStore";
 import { Icon, type IconName } from "./ui";
 
 /** Views reachable from the "More" sheet rather than a primary tab. */
-export const MORE_VIEWS: PopupView[] = ["vote", "crosslink", "companion", "browser"];
+export const MORE_VIEWS: PopupView[] = ["vote", "bonsai", "crosslink", "companion", "browser"];
 
 const PRIMARY_TABS: Array<{ view: PopupView; label: string; icon: IconName }> = [
   { view: "dashboard", label: "Home", icon: "home" },
@@ -22,6 +22,12 @@ const MORE_ITEMS: Array<{
     title: "CoinHolder vote",
     description: "Export notes, delegate or cast a ballot",
     icon: "vote"
+  },
+  {
+    view: "bonsai",
+    title: "Bonsai wallet",
+    description: "Separate mainnet Bonsai wallet (tu1)",
+    icon: "shield"
   },
   {
     view: "crosslink",

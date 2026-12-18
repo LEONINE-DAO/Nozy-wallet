@@ -14,7 +14,8 @@ export type PopupView =
   | "settings"
   | "activity"
   | "browser"
-  | "rhea";
+  | "rhea"
+  | "bonsai";
 
 type UiState = {
   view: PopupView;

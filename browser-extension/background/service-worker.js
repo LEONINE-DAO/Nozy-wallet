@@ -35,6 +35,7 @@ import {
   compactFetchBlocks,
   compactTreeState
 } from "./lwd-compact.js";
+import { bonsaiDeskPay, bonsaiDeskStatus } from "./bonsai-desk.js";
 import {
   addAccount,
   emptyAccountStore,
@@ -247,6 +248,7 @@ const ACTIVITY_SKIP_METHODS = new Set([
   "wallet_status",
   "wallet_scan_progress",
   "wallet_get_transactions",
+  "bonsai_desk_status",
   "wallet_get_pending_approvals",
   "rpc_get_status",
   "companion_status",
@@ -995,6 +997,31 @@ async function waitForTxConfirmation({ rpcEndpoint, txid, timeoutMs = 60_000, po
     await new Promise((r) => setTimeout(r, pollMs));
   }
   return { confirmed: false, blockHeight: null };
+}
+
+const BONSAI_VAULT_KEY = "nozy_bonsai_mnemonic_enc_v1";
+
+async function loadBonsaiPhrase() {
+  if (!session.unlocked || !session.mnemonic) return null;
+  const enc = await storageGet(BONSAI_VAULT_KEY);
+  if (!Array.isArray(enc) || enc.length === 0) return null;
+  await ensureWasm();
+  try {
+    const decrypted = wasm.decrypt_from_storage(new Uint8Array(enc), session.mnemonic);
+    const phrase = utf8Decode(decrypted).trim();
+    return phrase || null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveBonsaiPhrase(phrase) {
+  if (!session.unlocked || !session.mnemonic) {
+    throw new Error("Wallet is locked.");
+  }
+  await ensureWasm();
+  const encrypted = Array.from(wasm.encrypt_for_storage(utf8Encode(phrase), session.mnemonic));
+  await storageSet({ [BONSAI_VAULT_KEY]: encrypted });
 }
 
 function storageGet(key) {
@@ -4389,6 +4416,81 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await assertSeedBackupConfirmed();
           sendResponse(ok(wasm.sign_message(session.mnemonic, params.message || "")));
           return;
+        case "bonsai_desk_status": {
+          if (!session.unlocked || !session.mnemonic) {
+            throw new Error("Unlock the wallet before opening the Bonsai wallet.");
+          }
+          const bonsaiPhrase = await loadBonsaiPhrase();
+          if (!bonsaiPhrase) {
+            sendResponse(
+              ok({
+                hasWallet: false,
+                enabled: false,
+                address: "",
+                confirmedZatoshis: 0,
+                pendingZatoshis: 0,
+                confirmations: 0,
+                spendable: false,
+                message: "Create or restore a separate Bonsai wallet."
+              })
+            );
+            return;
+          }
+          sendResponse(ok({ hasWallet: true, ...(await bonsaiDeskStatus(bonsaiPhrase)) }));
+          return;
+        }
+        case "bonsai_wallet_generate": {
+          if (!session.unlocked || !session.mnemonic) {
+            throw new Error("Unlock the wallet before creating a Bonsai wallet.");
+          }
+          await ensureWasm();
+          const created = wasm.create_wallet("bonsai-draft");
+          const mnemonic = String(created?.mnemonic ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+          if (!mnemonic) throw new Error("Could not generate a recovery phrase.");
+          sendResponse(ok({ mnemonic }));
+          return;
+        }
+        case "bonsai_wallet_save": {
+          if (!session.unlocked || !session.mnemonic) {
+            throw new Error("Unlock the wallet before saving a Bonsai wallet.");
+          }
+          await ensureWasm();
+          const clean = String(params?.mnemonic ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+          if (!clean) throw new Error("Enter a Bonsai recovery phrase.");
+          wasm.restore_wallet(clean, "bonsai-check");
+          await saveBonsaiPhrase(clean);
+          sendResponse(ok(true));
+          return;
+        }
+        case "bonsai_wallet_reveal": {
+          if (!session.unlocked || !session.mnemonic) {
+            throw new Error("Unlock the wallet first.");
+          }
+          sendResponse(ok({ mnemonic: (await loadBonsaiPhrase()) || "" }));
+          return;
+        }
+        case "bonsai_wallet_remove": {
+          if (!session.unlocked || !session.mnemonic) {
+            throw new Error("Unlock the wallet first.");
+          }
+          await storageRemove(BONSAI_VAULT_KEY);
+          sendResponse(ok(true));
+          return;
+        }
+        case "bonsai_desk_pay": {
+          if (!session.unlocked || !session.mnemonic) {
+            throw new Error("Unlock the wallet before sending from Bonsai.");
+          }
+          const bonsaiPhrase = await loadBonsaiPhrase();
+          if (!bonsaiPhrase) {
+            throw new Error("Create or restore a Bonsai wallet first.");
+          }
+          await assertSeedBackupConfirmed();
+          sendResponse(
+            ok(await bonsaiDeskPay(bonsaiPhrase, params.recipient, params.amountZatoshis))
+          );
+          return;
+        }
         case "wallet_get_pending_approvals":
           sendResponse(ok(Array.from(pendingApprovals.values())));
           return;
