@@ -23,8 +23,7 @@
         "buildType": "app-bundle"
       },
       "ios": {
-        "resourceClass": "large",
-        "image": "macos-sequoia-15.6-xcode-26.2"
+        "image": "macos-tahoe-26.6-xcode-27.2"
       }
     }
   },
