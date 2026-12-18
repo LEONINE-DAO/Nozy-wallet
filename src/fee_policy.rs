@@ -149,11 +149,28 @@ impl OrchardSendFeeShape {
     /// side is padded. Two spends and a change output are still 2 actions, the same
     /// grace floor as a one-note send. A third spend is a third action.
     pub fn for_spends(spends: u32, has_change: bool, memo: Option<&[u8]>) -> Self {
+        Self::for_batch(spends, 1, has_change, memo.map(|m| m.len()).unwrap_or(0))
+    }
+
+    /// Shape for a send that spends `spends` notes into `recipient_outputs` recipients
+    /// plus an optional change output.
+    ///
+    /// An Orchard or Ironwood bundle has `max(spends, outputs)` actions (padded on the
+    /// shorter side). Each Orchard output carries a fixed 512-byte memo slot, so per-output
+    /// memos up to 512 bytes do not add logical actions beyond the output itself.
+    pub fn for_batch(
+        spends: u32,
+        recipient_outputs: u32,
+        has_change: bool,
+        max_memo_len: usize,
+    ) -> Self {
         let spends = spends.max(1);
-        let outputs = if has_change { 2 } else { 1 };
+        let outputs = recipient_outputs
+            .max(1)
+            .saturating_add(u32::from(has_change));
         Self {
             orchard_actions: spends.max(outputs),
-            memo_len: memo.map(|m| m.len()).unwrap_or(0),
+            memo_len: max_memo_len,
         }
     }
 
@@ -199,7 +216,18 @@ pub fn estimate_orchard_send_fee_zatoshis(
     priority: bool,
     block: FeeBlock,
 ) -> u64 {
-    let shape = OrchardSendFeeShape::estimate_preview(memo);
+    estimate_orchard_batch_fee_zatoshis(1, memo.map(|m| m.len()).unwrap_or(0), priority, block)
+}
+
+/// Fee estimate for a multi-recipient Orchard/Ironwood send preview (assumes 1 spend + change).
+pub fn estimate_orchard_batch_fee_zatoshis(
+    recipient_outputs: usize,
+    max_memo_len: usize,
+    priority: bool,
+    block: FeeBlock,
+) -> u64 {
+    let count = u32::try_from(recipient_outputs.max(1)).unwrap_or(u32::MAX);
+    let shape = OrchardSendFeeShape::for_batch(1, count, true, max_memo_len);
     let fee = fee_zatoshis(&shape, priority, block);
     if fee == 0 {
         block
@@ -329,5 +357,27 @@ mod tests {
         let shape = OrchardSendFeeShape::single_spend_send(true, Some(&[0u8; 1200]));
         assert!(logical_actions(&shape) > 2);
         assert!(conventional_fee_zatoshis(&shape, legacy()) > 10_000);
+    }
+
+    #[test]
+    fn batch_shape_uses_max_of_spends_and_outputs_plus_change() {
+        let zip2009 = FeeBlock::next_block(true, ZIP2009_MAINNET_ACTIVATION_HEIGHT);
+
+        let five_with_change = OrchardSendFeeShape::for_batch(1, 5, true, 128);
+        assert_eq!(five_with_change.orchard_actions, 6);
+        assert_eq!(fee_zatoshis(&five_with_change, true, zip2009), 24_000);
+
+        let five_no_change = OrchardSendFeeShape::for_batch(1, 5, false, 512);
+        assert_eq!(five_no_change.orchard_actions, 5);
+        assert_eq!(fee_zatoshis(&five_no_change, true, zip2009), 20_000);
+
+        let seven_spends_two_out = OrchardSendFeeShape::for_batch(7, 2, true, 0);
+        assert_eq!(seven_spends_two_out.orchard_actions, 7);
+        assert_eq!(fee_zatoshis(&seven_spends_two_out, true, zip2009), 28_000);
+
+        assert_eq!(
+            estimate_orchard_batch_fee_zatoshis(5, 0, true, zip2009),
+            24_000
+        );
     }
 }

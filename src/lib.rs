@@ -176,9 +176,9 @@ pub mod zsa;
 // ============================================================
 pub use error::{NozyError, NozyResult};
 pub use fee_policy::{
-    estimate_orchard_send_fee_zatoshis, fee_zatoshis, is_expiry_consensus_error,
-    pilot_expiry_height, pilot_transaction_expired, FeeBlock, OrchardSendFeeShape,
-    PilotSendOptions, NOZY_WALLET_PRIORITY_FEE, PILOT_EXPIRY_DELTA_BLOCKS,
+    estimate_orchard_batch_fee_zatoshis, estimate_orchard_send_fee_zatoshis, fee_zatoshis,
+    is_expiry_consensus_error, pilot_expiry_height, pilot_transaction_expired, FeeBlock,
+    OrchardSendFeeShape, PilotSendOptions, NOZY_WALLET_PRIORITY_FEE, PILOT_EXPIRY_DELTA_BLOCKS,
     PILOT_EXPIRY_MAX_REBUILD_ATTEMPTS, PRIORITY_MULTIPLIER, ZIP2009_MAINNET_ACTIVATION_HEIGHT,
     ZIP2009_MARGINAL_FEE_ZATOSHIS,
 };
@@ -200,9 +200,11 @@ pub use bridge::{
 };
 #[cfg(feature = "native")]
 pub use cli_helpers::{
-    cached_unspent_balance_zatoshis, estimate_transaction_fee, estimate_transaction_fee_for_send,
-    format_insufficient_funds_message, is_insufficient_funds_error, is_zebra_unavailable_error,
-    scan_notes_for_sending, wallet_balance_snapshot, zebra_connect_api_code, WalletBalanceSnapshot,
+    build_and_broadcast_batch_transaction, cached_unspent_balance_zatoshis,
+    estimate_transaction_fee, estimate_transaction_fee_for_send, format_insufficient_funds_message,
+    is_insufficient_funds_error, is_zebra_unavailable_error, parse_batch_payment_file,
+    parse_batch_payment_spec, scan_notes_for_sending, wallet_balance_snapshot,
+    zebra_connect_api_code, BatchPaymentInput, WalletBalanceSnapshot,
 };
 #[cfg(feature = "native")]
 pub use config::{
@@ -241,9 +243,10 @@ pub use ironwood::{
 };
 #[cfg(feature = "native")]
 pub use ironwood_tx::{
-    build_single_ironwood_spend, rebuild_ironwood_witnesses_from_discovery,
-    refresh_ironwood_cached_witnesses_to_tip, select_single_ironwood_spend_note,
-    warm_ironwood_proving_key, IronwoodWitnessProvider, ZebraJsonRpcIronwoodWitnessProvider,
+    build_batch_ironwood_spend, build_single_ironwood_spend,
+    rebuild_ironwood_witnesses_from_discovery, refresh_ironwood_cached_witnesses_to_tip,
+    select_single_ironwood_spend_note, warm_ironwood_proving_key, IronwoodWitnessProvider,
+    ZebraJsonRpcIronwoodWitnessProvider,
 };
 #[cfg(feature = "native")]
 pub use keystone::{
@@ -287,8 +290,9 @@ pub use orchard_compact_scan::{
 };
 #[cfg(feature = "native")]
 pub use orchard_tx::{
-    select_single_spend_note, warm_orchard_proving_key, OrchardBuiltSpend,
-    OrchardTransactionBuilder, OrchardWitnessProvider, ZebraJsonRpcOrchardWitnessProvider,
+    resolve_covering_batch_send, select_single_spend_note, warm_orchard_proving_key,
+    OrchardBuiltSpend, OrchardTransactionBuilder, OrchardWitnessProvider, PaymentOutput,
+    ZebraJsonRpcOrchardWitnessProvider,
 };
 #[cfg(feature = "native")]
 pub use paths::{

@@ -2,10 +2,10 @@ use crate::error::{NozyError, NozyResult};
 use crate::fee_policy::{
     is_expiry_consensus_error, PilotSendOptions, PILOT_EXPIRY_MAX_REBUILD_ATTEMPTS,
 };
-use crate::ironwood_tx::{build_single_ironwood_spend, ZebraJsonRpcIronwoodWitnessProvider};
+use crate::ironwood_tx::{build_batch_ironwood_spend, ZebraJsonRpcIronwoodWitnessProvider};
 use crate::notes::SpendableNote;
 use crate::orchard_tx::{
-    resolve_covering_send, spend_nullifier_hex, OrchardTransactionBuilder,
+    resolve_covering_batch_send, spend_nullifier_hex, OrchardTransactionBuilder, PaymentOutput,
     ZebraJsonRpcOrchardWitnessProvider,
 };
 use crate::shielded_pool::ShieldedPool;
@@ -69,25 +69,79 @@ impl ZcashTransactionBuilder {
         memo: Option<&[u8]>,
         pilot: PilotSendOptions,
     ) -> NozyResult<SignedTransaction> {
+        let output = PaymentOutput::new(recipient_address, amount_zatoshis, memo.map(Vec::from));
+        self.build_batch_send_transaction(
+            zebra_client,
+            spendable_notes,
+            std::slice::from_ref(&output),
+            fee_zatoshis,
+            pilot,
+        )
+        .await
+    }
+
+    /// Build a multi-recipient Orchard/Ironwood shielded send in a single transaction.
+    pub async fn build_batch_send_transaction(
+        &self,
+        zebra_client: &ZebraClient,
+        spendable_notes: &[SpendableNote],
+        outputs: &[PaymentOutput],
+        fee_zatoshis: u64,
+        pilot: PilotSendOptions,
+    ) -> NozyResult<SignedTransaction> {
         use crate::privacy::validate_shielded_address;
-        validate_shielded_address(recipient_address)?;
-
-        let (_, _, decoded) =
-            zcash_address::unified::Address::decode(recipient_address).map_err(|e| {
-                NozyError::InvalidOperation(format!("Invalid recipient address: {}", e))
-            })?;
-
-        let has_orchard = decoded
-            .items()
-            .iter()
-            .any(|i| matches!(i, zcash_address::unified::Receiver::Orchard(_)));
-
-        if !has_orchard {
-            return Err(NozyError::InvalidOperation(
-                "This address has no Orchard receiver. NU8 makes Sapling withdrawal-only, so Send will not pay a Sapling recipient."
-                    .to_string(),
+        if outputs.is_empty() {
+            return Err(NozyError::InvalidInput(
+                "Batch send requires at least one recipient.".into(),
             ));
         }
+
+        let mut total_amount_zatoshis: u64 = 0;
+        let mut max_memo_len: usize = 0;
+        for (idx, output) in outputs.iter().enumerate() {
+            validate_shielded_address(&output.address)?;
+            let normalized =
+                crate::input_validation::normalize_unified_address(output.address.trim());
+            let (_, _, decoded) =
+                zcash_address::unified::Address::decode(&normalized).map_err(|e| {
+                    NozyError::InvalidOperation(format!("Invalid recipient address: {}", e))
+                })?;
+
+            let has_orchard = decoded
+                .items()
+                .iter()
+                .any(|i| matches!(i, zcash_address::unified::Receiver::Orchard(_)));
+
+            if !has_orchard {
+                return Err(NozyError::InvalidOperation(
+                    "This address has no Orchard receiver. NU8 makes Sapling withdrawal-only, so Send will not pay a Sapling recipient."
+                        .to_string(),
+                ));
+            }
+            if output.amount_zatoshis == 0 {
+                return Err(NozyError::InvalidInput(format!(
+                    "Recipient #{} amount must be greater than zero.",
+                    idx + 1
+                )));
+            }
+            if let Some(memo) = output.memo.as_deref() {
+                if memo.len() > 512 {
+                    return Err(NozyError::InvalidInput(format!(
+                        "Recipient #{} memo is {} bytes (maximum 512 bytes).",
+                        idx + 1,
+                        memo.len()
+                    )));
+                }
+                max_memo_len = max_memo_len.max(memo.len());
+            }
+            total_amount_zatoshis = total_amount_zatoshis
+                .checked_add(output.amount_zatoshis)
+                .ok_or_else(|| {
+                    NozyError::InvalidInput("Total batch amount overflows maximum value.".into())
+                })?;
+        }
+
+        let (batch_network, _, _) = crate::orchard_tx::decode_orchard_outputs(outputs)?;
 
         let total_available: u64 = spendable_notes
             .iter()
@@ -95,10 +149,10 @@ impl ZcashTransactionBuilder {
             .map(|note| note.orchard_note.value)
             .sum();
 
-        let total_needed = amount_zatoshis + fee_zatoshis;
+        let total_needed = total_amount_zatoshis.saturating_add(fee_zatoshis);
 
         if total_available < total_needed {
-            let amount_zec = amount_zatoshis as f64 / 100_000_000.0;
+            let amount_zec = total_amount_zatoshis as f64 / 100_000_000.0;
             let available_zec = total_available as f64 / 100_000_000.0;
             return Err(NozyError::InvalidOperation(format!(
                 "Insufficient shielded funds: need {:.8} ZEC, have {:.8} ZEC",
@@ -112,6 +166,13 @@ impl ZcashTransactionBuilder {
             .get("chain")
             .and_then(|v| v.as_str())
             .is_some_and(|chain| matches!(chain, "test" | "testnet" | "regtest"));
+        let is_main_addr = batch_network == zcash_protocol::consensus::NetworkType::Main;
+        if testnet == is_main_addr {
+            return Err(NozyError::InvalidInput(format!(
+                "Recipient addresses do not match the connected node network ({}).",
+                if testnet { "testnet" } else { "mainnet" }
+            )));
+        }
 
         if crate::ironwood::is_ironwood_active(chain_tip, testnet) {
             let ironwood_notes: Vec<&SpendableNote> = spendable_notes
@@ -128,25 +189,24 @@ impl ZcashTransactionBuilder {
             let ironwood_refs: Vec<SpendableNote> =
                 ironwood_notes.iter().map(|n| (*n).clone()).collect();
             let fee_block = crate::fee_policy::FeeBlock::next_block(!testnet, chain_tip);
-            let (selected, fee_zatoshis) = resolve_covering_send(
+            let (selected, fee_zatoshis) = resolve_covering_batch_send(
                 &ironwood_refs,
-                amount_zatoshis,
+                total_amount_zatoshis,
+                outputs.len(),
                 fee_zatoshis,
-                memo,
+                max_memo_len,
                 fee_block,
             )?;
             for note in &selected {
                 crate::send_readiness::ensure_witness_fresh_for_send(note, chain_tip)?;
             }
 
-            let built = build_single_ironwood_spend(
+            let built = build_batch_ironwood_spend(
                 zebra_client,
                 &ZebraJsonRpcIronwoodWitnessProvider,
                 &ironwood_refs,
-                recipient_address,
-                amount_zatoshis,
+                outputs,
                 fee_zatoshis,
-                memo,
                 pilot.expiry_delta_blocks,
             )
             .await?;
@@ -173,7 +233,7 @@ impl ZcashTransactionBuilder {
             .sum();
 
         if total_available_orchard < total_needed {
-            let amount_zec = amount_zatoshis as f64 / 100_000_000.0;
+            let amount_zec = total_amount_zatoshis as f64 / 100_000_000.0;
             let available_zec = total_available_orchard as f64 / 100_000_000.0;
             return Err(NozyError::InvalidOperation(format!(
                 "Insufficient Orchard funds: need {:.8} ZEC, have {:.8} ZEC",
@@ -187,11 +247,12 @@ impl ZcashTransactionBuilder {
             .cloned()
             .collect();
         let fee_block = crate::fee_policy::FeeBlock::next_block(!testnet, chain_tip);
-        let (selected, fee_zatoshis) = resolve_covering_send(
+        let (selected, fee_zatoshis) = resolve_covering_batch_send(
             &orchard_notes,
-            amount_zatoshis,
+            total_amount_zatoshis,
+            outputs.len(),
             fee_zatoshis,
-            memo,
+            max_memo_len,
             fee_block,
         )?;
         for note in &selected {
@@ -200,14 +261,12 @@ impl ZcashTransactionBuilder {
 
         let orchard_builder = OrchardTransactionBuilder::new(true);
         let built = orchard_builder
-            .build_covering_spend(
+            .build_covering_batch_spend(
                 zebra_client,
                 &ZebraJsonRpcOrchardWitnessProvider,
                 &orchard_notes,
-                recipient_address,
-                amount_zatoshis,
+                outputs,
                 fee_zatoshis,
-                memo,
                 pilot.expiry_delta_blocks,
             )
             .await?;
@@ -238,6 +297,26 @@ impl ZcashTransactionBuilder {
         memo: Option<&[u8]>,
         pilot: PilotSendOptions,
     ) -> NozyResult<SignedTransaction> {
+        let output = PaymentOutput::new(recipient_address, amount_zatoshis, memo.map(Vec::from));
+        self.build_and_broadcast_batch_send_transaction(
+            zebra_client,
+            spendable_notes,
+            std::slice::from_ref(&output),
+            fee_zatoshis,
+            pilot,
+        )
+        .await
+    }
+
+    /// Build, then broadcast a batch send with automatic rebuild on pilot expiry.
+    pub async fn build_and_broadcast_batch_send_transaction(
+        &self,
+        zebra_client: &ZebraClient,
+        spendable_notes: &[SpendableNote],
+        outputs: &[PaymentOutput],
+        fee_zatoshis: u64,
+        pilot: PilotSendOptions,
+    ) -> NozyResult<SignedTransaction> {
         if !self.allow_mainnet_broadcast {
             return Err(NozyError::InvalidOperation(
                 "Broadcasting disabled".to_string(),
@@ -255,13 +334,11 @@ impl ZcashTransactionBuilder {
             }
 
             let transaction = self
-                .build_send_transaction(
+                .build_batch_send_transaction(
                     zebra_client,
                     spendable_notes,
-                    recipient_address,
-                    amount_zatoshis,
+                    outputs,
                     fee_zatoshis,
-                    memo,
                     pilot,
                 )
                 .await?;

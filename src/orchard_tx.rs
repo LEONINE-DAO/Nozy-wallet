@@ -326,6 +326,138 @@ pub fn select_covering_spend_notes<'a>(
     }
 }
 
+/// One recipient output in a shielded Orchard or Ironwood batch send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentOutput {
+    pub address: String,
+    pub amount_zatoshis: u64,
+    pub memo: Option<Vec<u8>>,
+}
+
+impl PaymentOutput {
+    pub fn new(address: impl Into<String>, amount_zatoshis: u64, memo: Option<Vec<u8>>) -> Self {
+        Self {
+            address: address.into(),
+            amount_zatoshis,
+            memo,
+        }
+    }
+}
+
+pub(crate) struct DecodedOrchardOutput {
+    pub(crate) address: OrchardAddress,
+    pub(crate) amount_zatoshis: u64,
+    pub(crate) memo: Option<Vec<u8>>,
+}
+
+/// Validate and decode one or more unified-address Orchard outputs, ensuring all
+/// recipients are on the same network, every amount is positive without overflowing,
+/// and every memo fits in the 512-byte Zcash memo field.
+pub(crate) fn decode_orchard_outputs(
+    outputs: &[PaymentOutput],
+) -> NozyResult<(NetworkType, Vec<DecodedOrchardOutput>, u64)> {
+    const MAX_ZEC_ZATOSHIS: u64 = 21_000_000 * 100_000_000;
+    if outputs.is_empty() {
+        return Err(NozyError::InvalidInput(
+            "Batch send requires at least one recipient.".into(),
+        ));
+    }
+
+    let mut expected_network: Option<NetworkType> = None;
+    let mut decoded_list = Vec::with_capacity(outputs.len());
+    let mut total_zatoshis: u64 = 0;
+
+    for (idx, output) in outputs.iter().enumerate() {
+        let pos = idx + 1;
+        if output.amount_zatoshis == 0 {
+            return Err(NozyError::InvalidInput(format!(
+                "Recipient #{pos} amount must be greater than zero."
+            )));
+        }
+        if output.amount_zatoshis > MAX_ZEC_ZATOSHIS {
+            return Err(NozyError::InvalidInput(format!(
+                "Recipient #{pos} amount exceeds the maximum ZEC supply."
+            )));
+        }
+        total_zatoshis = total_zatoshis
+            .checked_add(output.amount_zatoshis)
+            .ok_or_else(|| {
+                NozyError::InvalidInput("Total batch amount overflows maximum value.".into())
+            })?;
+        if total_zatoshis > MAX_ZEC_ZATOSHIS {
+            return Err(NozyError::InvalidInput(
+                "Total batch amount exceeds the maximum ZEC supply.".into(),
+            ));
+        }
+
+        if let Some(memo) = output.memo.as_deref() {
+            if memo.len() > 512 {
+                return Err(NozyError::InvalidInput(format!(
+                    "Recipient #{pos} memo is {} bytes (maximum 512 bytes).",
+                    memo.len()
+                )));
+            }
+        }
+
+        let normalized = crate::input_validation::normalize_unified_address(output.address.trim());
+        let (addr_network, _, recipient_decoded) =
+            zcash_address::unified::Address::decode(&normalized).map_err(|e| {
+                NozyError::InvalidOperation(format!("Invalid recipient address: {e}"))
+            })?;
+        let network_type = crate::address_network::from_address_network(addr_network);
+        if let Some(expected) = expected_network {
+            if network_type != expected {
+                return Err(NozyError::InvalidInput(format!(
+                    "Recipient #{pos} is on a different network than earlier recipients in the batch."
+                )));
+            }
+        } else {
+            expected_network = Some(network_type);
+        }
+
+        let mut orchard_receiver = None;
+        for item in recipient_decoded.items() {
+            if let zcash_address::unified::Receiver::Orchard(data) = item {
+                orchard_receiver = Some(data);
+                break;
+            }
+        }
+        let orchard_address = match orchard_receiver {
+            Some(data) => OrchardAddress::from_raw_address_bytes(&data)
+                .into_option()
+                .ok_or_else(|| {
+                    NozyError::AddressParsing(
+                        "Invalid Orchard receiver in unified address".to_string(),
+                    )
+                })?,
+            None => {
+                let has_sapling = recipient_decoded
+                    .items()
+                    .iter()
+                    .any(|i| matches!(i, zcash_address::unified::Receiver::Sapling(_)));
+                return Err(NozyError::AddressParsing(if has_sapling {
+                    "Unified address has no Orchard receiver (Sapling-only UAs are not supported). Use a unified address that includes Orchard."
+                        .to_string()
+                } else {
+                    "No Orchard receiver found in unified address".to_string()
+                }));
+            }
+        };
+
+        decoded_list.push(DecodedOrchardOutput {
+            address: orchard_address,
+            amount_zatoshis: output.amount_zatoshis,
+            memo: output.memo.clone(),
+        });
+    }
+
+    Ok((
+        expected_network.unwrap_or(NetworkType::Main),
+        decoded_list,
+        total_zatoshis,
+    ))
+}
+
 /// Pick notes for `amount`, raising the fee when a third note adds a ZIP-317 action.
 ///
 /// One or two notes stay on the grace-floor fee. Each note after the second is
@@ -337,23 +469,52 @@ pub fn resolve_covering_send<'a>(
     memo: Option<&[u8]>,
     block: crate::fee_policy::FeeBlock,
 ) -> NozyResult<(Vec<&'a SpendableNote>, u64)> {
-    let floor = crate::fee_policy::estimate_orchard_send_fee_zatoshis(memo, true, block);
+    resolve_covering_batch_send(
+        notes,
+        amount_zatoshis,
+        1,
+        offered_fee,
+        memo.map(|m| m.len()).unwrap_or(0),
+        block,
+    )
+}
+
+/// Pick notes for `total_amount_zatoshis` split across `recipient_outputs`, converging the
+/// ZIP-317 fee on `max(spends, recipient_outputs + has_change)`.
+pub fn resolve_covering_batch_send<'a>(
+    notes: &'a [SpendableNote],
+    total_amount_zatoshis: u64,
+    recipient_outputs: usize,
+    offered_fee: u64,
+    max_memo_len: usize,
+    block: crate::fee_policy::FeeBlock,
+) -> NozyResult<(Vec<&'a SpendableNote>, u64)> {
+    if recipient_outputs == 0 {
+        return Err(NozyError::InvalidInput(
+            "Batch send requires at least one recipient.".into(),
+        ));
+    }
+    let out_count = u32::try_from(recipient_outputs).unwrap_or(u32::MAX);
+    let no_change_shape =
+        crate::fee_policy::OrchardSendFeeShape::for_batch(1, out_count, false, max_memo_len);
+    let floor = crate::fee_policy::fee_zatoshis(&no_change_shape, true, block);
     let mut fee = offered_fee.max(floor);
-    let limit = notes.len().saturating_add(2).max(2);
+    let limit = notes.len().saturating_add(3).max(3);
     for _ in 0..limit {
-        let selected = select_covering_spend_notes(notes, amount_zatoshis, fee)?;
+        let selected = select_covering_spend_notes(notes, total_amount_zatoshis, fee)?;
         let sum: u64 = selected.iter().map(|n| n.orchard_note.value).sum();
-        let needed = amount_zatoshis.saturating_add(fee);
+        let needed = total_amount_zatoshis.saturating_add(fee);
         if sum < needed {
             return Err(NozyError::InvalidOperation(
                 "Selected notes do not cover the amount and fee.".into(),
             ));
         }
         let change = sum - needed;
-        let shape = crate::fee_policy::OrchardSendFeeShape::for_spends(
+        let shape = crate::fee_policy::OrchardSendFeeShape::for_batch(
             selected.len() as u32,
+            out_count,
             change > 0,
-            memo,
+            max_memo_len,
         );
         let required = crate::fee_policy::fee_zatoshis(&shape, true, block);
         if fee >= required {
@@ -410,14 +571,13 @@ impl OrchardTransactionBuilder {
         expiry_delta_blocks: u32,
         prepared: Option<(u32, Anchor, MerklePath)>,
     ) -> NozyResult<OrchardBuiltSpend> {
+        let output = PaymentOutput::new(recipient_address, amount_zatoshis, memo.map(Vec::from));
         self.build_spend_inner(
             zebra_client,
             witness_provider,
             spendable_notes,
-            recipient_address,
-            amount_zatoshis,
+            std::slice::from_ref(&output),
             fee_zatoshis,
-            memo,
             expiry_delta_blocks,
             false,
             prepared,
@@ -437,14 +597,37 @@ impl OrchardTransactionBuilder {
         memo: Option<&[u8]>,
         expiry_delta_blocks: u32,
     ) -> NozyResult<OrchardBuiltSpend> {
+        let output = PaymentOutput::new(recipient_address, amount_zatoshis, memo.map(Vec::from));
         self.build_spend_inner(
             zebra_client,
             witness_provider,
             spendable_notes,
-            recipient_address,
-            amount_zatoshis,
+            std::slice::from_ref(&output),
             fee_zatoshis,
-            memo,
+            expiry_delta_blocks,
+            true,
+            None,
+        )
+        .await
+    }
+
+    /// Build, prove, and sign a multi-recipient Orchard v5 transaction, spending as many
+    /// notes as the combined recipient amounts and fee require.
+    pub async fn build_covering_batch_spend(
+        &self,
+        zebra_client: &ZebraClient,
+        witness_provider: &dyn OrchardWitnessProvider,
+        spendable_notes: &[SpendableNote],
+        outputs: &[PaymentOutput],
+        fee_zatoshis: u64,
+        expiry_delta_blocks: u32,
+    ) -> NozyResult<OrchardBuiltSpend> {
+        self.build_spend_inner(
+            zebra_client,
+            witness_provider,
+            spendable_notes,
+            outputs,
+            fee_zatoshis,
             expiry_delta_blocks,
             true,
             None,
@@ -457,33 +640,32 @@ impl OrchardTransactionBuilder {
         zebra_client: &ZebraClient,
         witness_provider: &dyn OrchardWitnessProvider,
         spendable_notes: &[SpendableNote],
-        recipient_address: &str,
-        amount_zatoshis: u64,
+        outputs: &[PaymentOutput],
         fee_zatoshis: u64,
-        memo: Option<&[u8]>,
         expiry_delta_blocks: u32,
         combine_notes: bool,
         prepared: Option<(u32, Anchor, MerklePath)>,
     ) -> NozyResult<OrchardBuiltSpend> {
         println!("Building Orchard transaction...");
 
-        let (network_type, _, recipient_decoded) =
-            zcash_address::unified::Address::decode(recipient_address).map_err(|e| {
-                NozyError::InvalidOperation(format!("Invalid recipient address: {}", e))
-            })?;
-        let network_type = crate::address_network::from_address_network(network_type);
+        let (network_type, decoded_outputs, total_amount_zatoshis) =
+            decode_orchard_outputs(outputs)?;
 
         let selected: Vec<&SpendableNote> = if combine_notes {
-            select_covering_spend_notes(spendable_notes, amount_zatoshis, fee_zatoshis)?
+            select_covering_spend_notes(spendable_notes, total_amount_zatoshis, fee_zatoshis)?
         } else {
             vec![select_single_spend_note(
                 spendable_notes,
-                amount_zatoshis,
+                total_amount_zatoshis,
                 fee_zatoshis,
             )?]
         };
         let total_input_value: u64 = selected.iter().map(|n| n.orchard_note.value).sum();
-        let needed = amount_zatoshis.saturating_add(fee_zatoshis);
+        let needed = total_amount_zatoshis
+            .checked_add(fee_zatoshis)
+            .ok_or_else(|| {
+                NozyError::InvalidOperation("Total amount and fee overflow maximum value.".into())
+            })?;
         if total_input_value < needed {
             return Err(NozyError::InvalidOperation(
                 "Selected notes do not cover the amount and fee.".into(),
@@ -505,46 +687,31 @@ impl OrchardTransactionBuilder {
 
         println!("🔧 Proving Status: {}", status.status_message());
 
-        let recipient_orchard_address = {
-            let mut orchard_receiver = None;
-            for item in recipient_decoded.items() {
-                if let zcash_address::unified::Receiver::Orchard(data) = item {
-                    orchard_receiver = Some(data);
-                    break;
-                }
-            }
-
-            match orchard_receiver {
-                Some(data) => OrchardAddress::from_raw_address_bytes(&data)
-                    .into_option()
-                    .ok_or_else(|| {
-                        NozyError::AddressParsing(
-                            "Invalid Orchard receiver in unified address".to_string(),
-                        )
-                    })?,
-                None => {
-                    let has_sapling = recipient_decoded
-                        .items()
-                        .iter()
-                        .any(|i| matches!(i, zcash_address::unified::Receiver::Sapling(_)));
-                    return Err(NozyError::AddressParsing(if has_sapling {
-                        "Unified address has no Orchard receiver (Sapling-only UAs are not supported). Use a unified address that includes Orchard."
-                            .to_string()
-                    } else {
-                        "No Orchard receiver found in unified address".to_string()
-                    }));
-                }
-            }
-        };
-        let recipient_note_value = NoteValue::from_raw(amount_zatoshis);
-        let recipient_memo = memo
-            .map(|m| {
-                let mut memo_bytes = [0u8; 512];
-                let len = m.len().min(512);
-                memo_bytes[..len].copy_from_slice(&m[..len]);
-                memo_bytes
+        let max_memo_len = outputs
+            .iter()
+            .filter_map(|o| o.memo.as_deref().map(<[u8]>::len))
+            .max()
+            .unwrap_or(0);
+        let prepared_outputs: Vec<(OrchardAddress, NoteValue, [u8; 512])> = decoded_outputs
+            .into_iter()
+            .map(|out| {
+                let memo_bytes = out
+                    .memo
+                    .as_deref()
+                    .map(|m| {
+                        let mut buf = [0u8; 512];
+                        let len = m.len().min(512);
+                        buf[..len].copy_from_slice(&m[..len]);
+                        buf
+                    })
+                    .unwrap_or([0u8; 512]);
+                (
+                    out.address,
+                    NoteValue::from_raw(out.amount_zatoshis),
+                    memo_bytes,
+                )
             })
-            .unwrap_or([0u8; 512]);
+            .collect();
 
         let mut rng = OsRng;
 
@@ -572,16 +739,19 @@ impl OrchardTransactionBuilder {
                 network_type == NetworkType::Main,
                 tip_height,
             );
-            let shape = crate::fee_policy::OrchardSendFeeShape::for_spends(
+            let out_count = u32::try_from(prepared_outputs.len()).unwrap_or(u32::MAX);
+            let shape = crate::fee_policy::OrchardSendFeeShape::for_batch(
                 selected.len() as u32,
+                out_count,
                 change_amount > 0,
-                memo,
+                max_memo_len,
             );
             let required_fee = crate::fee_policy::fee_zatoshis(&shape, true, block);
             if fee_zatoshis < required_fee {
                 return Err(NozyError::InvalidOperation(format!(
-                    "Fee {fee_zatoshis} zats is below ZIP-317 minimum {required_fee} zats for a {}-note send",
-                    selected.len()
+                    "Fee {fee_zatoshis} zats is below ZIP-317 minimum {required_fee} zats for a {}-note, {}-recipient send",
+                    selected.len(),
+                    prepared_outputs.len()
                 )));
             }
 
@@ -637,16 +807,16 @@ impl OrchardTransactionBuilder {
                     })?;
             }
 
-            builder
-                .add_output(
-                    None,
-                    recipient_orchard_address.clone(),
-                    recipient_note_value,
-                    recipient_memo,
-                )
-                .map_err(|e| {
-                    NozyError::InvalidOperation(format!("Failed to add recipient output: {}", e))
-                })?;
+            for (addr, value, memo_bytes) in &prepared_outputs {
+                builder
+                    .add_output(None, addr.clone(), *value, *memo_bytes)
+                    .map_err(|e| {
+                        NozyError::InvalidOperation(format!(
+                            "Failed to add recipient output: {}",
+                            e
+                        ))
+                    })?;
+            }
 
             if change_amount > 0 {
                 let change_orchard_address = selected[0].orchard_note.address;
@@ -837,7 +1007,9 @@ impl OrchardTransactionBuilder {
 
 #[cfg(test)]
 mod covering_tests {
-    use super::select_covering_value_indices;
+    use super::{decode_orchard_outputs, select_covering_value_indices, PaymentOutput};
+    use crate::hd_wallet::HDWallet;
+    use zcash_protocol::consensus::NetworkType;
 
     #[test]
     fn one_note_is_used_when_one_note_covers() {
@@ -860,5 +1032,58 @@ mod covering_tests {
     #[test]
     fn short_total_is_rejected() {
         assert!(select_covering_value_indices(&[2, 2], 5).is_err());
+    }
+
+    fn sample_mnemonic() -> &'static str {
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+    }
+
+    #[test]
+    fn decode_orchard_outputs_accepts_multiple_same_network_recipients() {
+        let wallet = HDWallet::from_mnemonic(sample_mnemonic()).unwrap();
+        let addr1 = wallet
+            .generate_orchard_address(0, 0, NetworkType::Main)
+            .unwrap();
+        let addr2 = wallet
+            .generate_orchard_address(0, 1, NetworkType::Main)
+            .unwrap();
+        let (net, decoded, total) = decode_orchard_outputs(&[
+            PaymentOutput::new(&addr1, 100_000, Some(b"first".to_vec())),
+            PaymentOutput::new(&addr2, 250_000, None),
+        ])
+        .unwrap();
+        assert_eq!(net, NetworkType::Main);
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(total, 350_000);
+    }
+
+    #[test]
+    fn decode_orchard_outputs_rejects_empty_zero_overflow_memo_and_mixed_network() {
+        let wallet = HDWallet::from_mnemonic(sample_mnemonic()).unwrap();
+        let main_addr = wallet
+            .generate_orchard_address(0, 0, NetworkType::Main)
+            .unwrap();
+        let test_addr = wallet
+            .generate_orchard_address(0, 0, NetworkType::Test)
+            .unwrap();
+
+        assert!(decode_orchard_outputs(&[]).is_err());
+        assert!(decode_orchard_outputs(&[PaymentOutput::new(&main_addr, 0, None)]).is_err());
+        assert!(decode_orchard_outputs(&[
+            PaymentOutput::new(&main_addr, u64::MAX, None),
+            PaymentOutput::new(&main_addr, 1, None),
+        ])
+        .is_err());
+        assert!(decode_orchard_outputs(&[PaymentOutput::new(
+            &main_addr,
+            10_000,
+            Some(vec![b'a'; 513]),
+        )])
+        .is_err());
+        assert!(decode_orchard_outputs(&[
+            PaymentOutput::new(&main_addr, 10_000, None),
+            PaymentOutput::new(&test_addr, 10_000, None),
+        ])
+        .is_err());
     }
 }

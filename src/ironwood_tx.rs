@@ -9,7 +9,9 @@ use crate::ironwood_tree_codec::{
 use crate::ironwood_witness::ironwood_merkle_path_from_witness;
 use crate::notes::{NoteScanner, SpendableNote};
 use crate::nu8::Nu8AwareTestNetwork;
-use crate::orchard_tx::{select_covering_spend_notes, OrchardBuiltSpend};
+use crate::orchard_tx::{
+    decode_orchard_outputs, select_covering_spend_notes, OrchardBuiltSpend, PaymentOutput,
+};
 use crate::orchard_witness::{
     advance_witness_with_cmxs, merkle_hash_from_cmx_bytes, witness_root_matches_anchor,
 };
@@ -26,7 +28,6 @@ use pczt::roles::{
     tx_extractor::TransactionExtractor,
 };
 use std::sync::{Arc, OnceLock};
-use zcash_address::unified::{Container, Encoding};
 use zcash_primitives::transaction::builder::{BuildConfig, Builder};
 use zcash_primitives::transaction::fees::{transparent::InputSize, FeeRule};
 use zcash_protocol::consensus::{BlockHeight, NetworkType, Parameters};
@@ -215,14 +216,35 @@ pub async fn build_single_ironwood_spend(
     memo: Option<&[u8]>,
     expiry_delta_blocks: u32,
 ) -> NozyResult<OrchardBuiltSpend> {
-    build_single_ironwood_spend_inner(
+    let output = PaymentOutput::new(recipient_address, amount_zatoshis, memo.map(Vec::from));
+    build_ironwood_spend_inner(
         zebra_client,
         witness_provider,
         spendable_notes,
-        recipient_address,
-        amount_zatoshis,
+        std::slice::from_ref(&output),
         fee_zatoshis,
-        memo,
+        expiry_delta_blocks,
+        None,
+    )
+    .await
+}
+
+/// Build, prove, and sign a multi-recipient Ironwood V6 transaction, spending as many
+/// Ironwood notes as the combined recipient amounts and fee require.
+pub async fn build_batch_ironwood_spend(
+    zebra_client: &ZebraClient,
+    witness_provider: &dyn IronwoodWitnessProvider,
+    spendable_notes: &[SpendableNote],
+    outputs: &[PaymentOutput],
+    fee_zatoshis: u64,
+    expiry_delta_blocks: u32,
+) -> NozyResult<OrchardBuiltSpend> {
+    build_ironwood_spend_inner(
+        zebra_client,
+        witness_provider,
+        spendable_notes,
+        outputs,
+        fee_zatoshis,
         expiry_delta_blocks,
         None,
     )
@@ -243,56 +265,55 @@ pub async fn build_single_ironwood_spend_prepared(
     anchor: Anchor,
     merkle_path: MerklePath,
 ) -> NozyResult<OrchardBuiltSpend> {
-    build_single_ironwood_spend_inner(
+    let output = PaymentOutput::new(recipient_address, amount_zatoshis, memo.map(Vec::from));
+    build_ironwood_spend_inner(
         zebra_client,
         &ZebraJsonRpcIronwoodWitnessProvider,
         std::slice::from_ref(spend_note),
-        recipient_address,
-        amount_zatoshis,
+        std::slice::from_ref(&output),
         fee_zatoshis,
-        memo,
         expiry_delta_blocks,
         Some((tip_height, anchor, merkle_path)),
     )
     .await
 }
 
-async fn build_single_ironwood_spend_inner(
+async fn build_ironwood_spend_inner(
     zebra_client: &ZebraClient,
     witness_provider: &dyn IronwoodWitnessProvider,
     spendable_notes: &[SpendableNote],
-    recipient_address: &str,
-    amount_zatoshis: u64,
+    outputs: &[PaymentOutput],
     fee_zatoshis: u64,
-    memo: Option<&[u8]>,
     expiry_delta_blocks: u32,
     prepared: Option<(u32, Anchor, MerklePath)>,
 ) -> NozyResult<OrchardBuiltSpend> {
-    let recipient_address = crate::input_validation::normalize_unified_address(recipient_address);
-    let (network_type, _, recipient_decoded) =
-        zcash_address::unified::Address::decode(&recipient_address)
-            .map_err(|e| NozyError::InvalidOperation(format!("Invalid recipient address: {e}")))?;
-    let network_type = crate::address_network::from_address_network(network_type);
+    let (network_type, decoded_outputs, total_amount_zatoshis) = decode_orchard_outputs(outputs)?;
     crate::nu8::prepare_nu8_for(network_type).await;
 
     let selected_notes: Vec<SpendableNote> = if prepared.is_some() {
-        vec![
-            select_single_ironwood_spend_note(spendable_notes, amount_zatoshis, fee_zatoshis)?
-                .clone(),
-        ]
+        vec![select_single_ironwood_spend_note(
+            spendable_notes,
+            total_amount_zatoshis,
+            fee_zatoshis,
+        )?
+        .clone()]
     } else {
         let candidates: Vec<SpendableNote> = spendable_notes
             .iter()
             .filter(|n| !n.orchard_note.spent && n.pool == ShieldedPool::Ironwood)
             .cloned()
             .collect();
-        select_covering_spend_notes(&candidates, amount_zatoshis, fee_zatoshis)?
+        select_covering_spend_notes(&candidates, total_amount_zatoshis, fee_zatoshis)?
             .into_iter()
             .cloned()
             .collect()
     };
     let total_input_value: u64 = selected_notes.iter().map(|n| n.orchard_note.value).sum();
-    let needed = amount_zatoshis.saturating_add(fee_zatoshis);
+    let needed = total_amount_zatoshis
+        .checked_add(fee_zatoshis)
+        .ok_or_else(|| {
+            NozyError::InvalidOperation("Total amount and fee overflow maximum value.".into())
+        })?;
     if selected_notes.is_empty() || total_input_value < needed {
         return Err(NozyError::InvalidOperation(
             "Selected notes do not cover the amount and fee.".into(),
@@ -300,33 +321,22 @@ async fn build_single_ironwood_spend_inner(
     }
     let change_amount = total_input_value - needed;
 
-    let recipient_orchard_address = {
-        let mut orchard_receiver = None;
-        for item in recipient_decoded.items() {
-            if let zcash_address::unified::Receiver::Orchard(data) = item {
-                orchard_receiver = Some(data);
-                break;
-            }
-        }
-        OrchardAddress::from_raw_address_bytes(&orchard_receiver.ok_or_else(|| {
-            NozyError::AddressParsing(
-                "Recipient must include an Orchard receiver (ZIP-316).".to_string(),
-            )
-        })?)
-        .into_option()
-        .ok_or_else(|| {
-            NozyError::AddressParsing("Invalid Orchard receiver in unified address".to_string())
-        })?
-    };
-
-    let transfer_value = Zatoshis::from_u64(amount_zatoshis)
-        .map_err(|_| NozyError::InvalidOperation("Invalid Ironwood send amount".to_string()))?;
+    let mut prepared_outputs: Vec<(OrchardAddress, Zatoshis, MemoBytes)> =
+        Vec::with_capacity(decoded_outputs.len());
+    let mut max_memo_len: usize = 0;
+    for out in decoded_outputs {
+        let value = Zatoshis::from_u64(out.amount_zatoshis)
+            .map_err(|_| NozyError::InvalidOperation("Invalid Ironwood send amount".to_string()))?;
+        let raw_memo = out.memo.as_deref().unwrap_or(&[]);
+        max_memo_len = max_memo_len.max(raw_memo.len());
+        let memo_bytes = MemoBytes::from_bytes(raw_memo).map_err(|e| {
+            NozyError::InvalidOperation(format!("Invalid memo for Ironwood send: {e:?}"))
+        })?;
+        prepared_outputs.push((out.address, value, memo_bytes));
+    }
     let fee = Zatoshis::from_u64(fee_zatoshis)
         .map_err(|_| NozyError::InvalidOperation("Invalid Ironwood send fee".to_string()))?;
     let fee_rule = FixedSendFeeRule { fee };
-    let memo_bytes = MemoBytes::from_bytes(memo.unwrap_or(&[])).map_err(|e| {
-        NozyError::InvalidOperation(format!("Invalid memo for Ironwood send: {e:?}"))
-    })?;
 
     let change_address = selected_notes[0].orchard_note.address.clone();
 
@@ -349,16 +359,19 @@ async fn build_single_ironwood_spend_inner(
         );
         let block =
             crate::fee_policy::FeeBlock::next_block(network_type == NetworkType::Main, chain_tip);
-        let shape = crate::fee_policy::OrchardSendFeeShape::for_spends(
+        let out_count = u32::try_from(prepared_outputs.len()).unwrap_or(u32::MAX);
+        let shape = crate::fee_policy::OrchardSendFeeShape::for_batch(
             selected_notes.len() as u32,
+            out_count,
             change_amount > 0,
-            memo,
+            max_memo_len,
         );
         let required_fee = crate::fee_policy::fee_zatoshis(&shape, true, block);
         if fee_zatoshis < required_fee {
             return Err(NozyError::InvalidOperation(format!(
-                "Fee {fee_zatoshis} zats is below ZIP-317 minimum {required_fee} zats for a {}-note send",
-                selected_notes.len()
+                "Fee {fee_zatoshis} zats is below ZIP-317 minimum {required_fee} zats for a {}-note, {}-recipient send",
+                selected_notes.len(),
+                prepared_outputs.len()
             )));
         }
 
@@ -420,16 +433,18 @@ async fn build_single_ironwood_spend_inner(
                             NozyError::InvalidOperation(format!("add_ironwood_spend: {e:?}"))
                         })?;
                 }
-                builder
-                    .add_ironwood_output::<core::convert::Infallible>(
-                        None,
-                        recipient_orchard_address.clone(),
-                        transfer_value,
-                        memo_bytes.clone(),
-                    )
-                    .map_err(|e| {
-                        NozyError::InvalidOperation(format!("add_ironwood_output: {e:?}"))
-                    })?;
+                for (addr, value, memo_bytes) in &prepared_outputs {
+                    builder
+                        .add_ironwood_output::<core::convert::Infallible>(
+                            None,
+                            addr.clone(),
+                            *value,
+                            memo_bytes.clone(),
+                        )
+                        .map_err(|e| {
+                            NozyError::InvalidOperation(format!("add_ironwood_output: {e:?}"))
+                        })?;
+                }
 
                 if change_amount > 0 {
                     let change_value = Zatoshis::from_u64(change_amount).map_err(|_| {

@@ -211,6 +211,34 @@ pub enum Commands {
         memo: Option<String>,
     },
 
+    #[command(about = "Send shielded ZEC to multiple recipients in a single transaction")]
+    SendMany {
+        #[arg(
+            long = "to",
+            value_name = "RECIPIENT=AMOUNT[:MEMO]",
+            help = "Recipient entry (repeatable). Amount is in ZEC. Accepts address, address-book name, or ZNS name."
+        )]
+        to: Vec<String>,
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "Read recipients from a CSV (address,amount[,memo]) or JSON file"
+        )]
+        file: Option<std::path::PathBuf>,
+        #[arg(long, help = "Default memo for recipients without one (max 512 bytes)")]
+        memo: Option<String>,
+        #[arg(
+            long,
+            help = "Override Zebra RPC URL (overrides config and global --zebra-url)"
+        )]
+        zebra_url: Option<String>,
+        #[arg(
+            long,
+            help = "Validate, select notes, and print the batch summary and fee without sending"
+        )]
+        dry_run: bool,
+    },
+
     #[command(about = "Mint, list, cancel, or redeem a shielded gift card from this wallet")]
     GiftCard {
         #[command(subcommand)]
@@ -1762,6 +1790,350 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
                 }
                 Err(e) => {
                     println!("❌ Failed to send: {}", e);
+                    handle_insufficient_funds_error(&e);
+                }
+            }
+        }
+
+        Commands::SendMany {
+            to,
+            file,
+            memo: default_memo,
+            zebra_url,
+            dry_run,
+        } => {
+            if let Some(url) = zebra_url {
+                config.zebra_url = url;
+            }
+
+            let mut entries = Vec::new();
+            for spec in &to {
+                entries.push(nozy::parse_batch_payment_spec(spec)?);
+            }
+            if let Some(path) = file.as_deref() {
+                entries.extend(nozy::parse_batch_payment_file(path)?);
+            }
+            if entries.is_empty() {
+                return Err(NozyError::InvalidInput(
+                    "Provide at least one recipient with --to RECIPIENT=AMOUNT[:MEMO] or --file PATH."
+                        .into(),
+                ));
+            }
+
+            let default_memo_trimmed = default_memo
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+
+            let (wallet, _storage) = load_wallet().await?;
+            let address_book = AddressBook::new()?;
+            let network = config.network.clone();
+            let is_mainnet = network == "mainnet";
+            let net_label = if is_mainnet { "mainnet" } else { "testnet" };
+
+            let mut outputs: Vec<nozy::PaymentOutput> = Vec::with_capacity(entries.len());
+            let mut total_amount_zatoshis: u64 = 0;
+            let mut max_memo_len: usize = 0;
+            let mut batch_net_main: Option<bool> = None;
+
+            for (idx, entry) in entries.iter().enumerate() {
+                let pos = idx + 1;
+                let mut actual =
+                    if let Some(addr) = address_book.get_address_by_name(&entry.recipient) {
+                        println!("📇 #{pos} '{}' → {}", entry.recipient, addr);
+                        let _ = address_book.update_address_usage(&entry.recipient);
+                        addr
+                    } else {
+                        entry.recipient.clone()
+                    };
+
+                if nozy::zns::is_likely_zns_name(&actual) {
+                    println!("🏷️  #{pos} Resolving Zcash name “{}”…", actual);
+                    let resolved = nozy::zns::resolve_name(&actual, Some(net_label)).await?;
+                    if resolved.found {
+                        if let Some(reg) = resolved.registration {
+                            println!(
+                                "   → {} → {}…",
+                                resolved.name,
+                                &reg.address.chars().take(16).collect::<String>()
+                            );
+                            actual = reg.address;
+                        } else {
+                            return Err(NozyError::InvalidInput(format!(
+                                "Recipient #{pos}: Zcash name “{}” not found on indexer",
+                                entry.recipient
+                            )));
+                        }
+                    } else {
+                        return Err(NozyError::InvalidInput(format!(
+                            "Recipient #{pos}: Zcash name “{}” not found on indexer",
+                            entry.recipient
+                        )));
+                    }
+                }
+
+                let normalized = nozy::input_validation::normalize_unified_address(actual.trim());
+                if normalized.starts_with("t1") {
+                    return Err(NozyError::AddressParsing(format!(
+                        "Recipient #{pos}: transparent addresses (t1) are not supported. Use a shielded unified address (u1/zu1)."
+                    )));
+                }
+                nozy::input_validation::validate_zcash_address(&normalized)
+                    .map_err(|e| NozyError::AddressParsing(format!("Recipient #{pos}: {e}")))?;
+
+                let (addr_net, _, ua) = zcash_address::unified::Address::decode(&normalized)
+                    .map_err(|e| {
+                        NozyError::AddressParsing(format!(
+                            "Recipient #{pos}: invalid unified address: {e}"
+                        ))
+                    })?;
+                use zcash_address::unified::Container;
+                let has_orchard = ua
+                    .items()
+                    .iter()
+                    .any(|item| matches!(item, zcash_address::unified::Receiver::Orchard(_)));
+                if !has_orchard {
+                    return Err(NozyError::AddressParsing(format!(
+                        "Recipient #{pos}: address has no Orchard receiver (Sapling is withdrawal-only)."
+                    )));
+                }
+                let addr_is_main = nozy::address_network::from_address_network(addr_net)
+                    == zcash_protocol::consensus::NetworkType::Main;
+                if let Some(expected_main) = batch_net_main {
+                    if addr_is_main != expected_main {
+                        return Err(NozyError::InvalidInput(format!(
+                            "Recipient #{pos} is on a different network than earlier recipients."
+                        )));
+                    }
+                } else {
+                    batch_net_main = Some(addr_is_main);
+                }
+
+                let memo_str = entry.memo.as_ref().or(default_memo_trimmed.as_ref());
+                let memo_bytes = if let Some(m) = memo_str {
+                    let bytes = m.as_bytes();
+                    if bytes.len() > 512 {
+                        return Err(NozyError::InvalidInput(format!(
+                            "Recipient #{pos} memo is {} bytes (maximum 512 bytes).",
+                            bytes.len()
+                        )));
+                    }
+                    max_memo_len = max_memo_len.max(bytes.len());
+                    Some(bytes.to_vec())
+                } else {
+                    None
+                };
+
+                total_amount_zatoshis = total_amount_zatoshis
+                    .checked_add(entry.amount_zatoshis)
+                    .ok_or_else(|| {
+                        NozyError::InvalidInput(
+                            "Total batch amount overflows maximum value.".into(),
+                        )
+                    })?;
+
+                outputs.push(nozy::PaymentOutput::new(
+                    normalized,
+                    entry.amount_zatoshis,
+                    memo_bytes,
+                ));
+            }
+
+            let zebra_client = ZebraClient::from_config(&config);
+            let chain_tip = zebra_client.get_best_block_height().await?;
+            let fee_block = zebra_client.fee_block_for_next_block().await;
+            let ironwood_active = nozy::is_ironwood_active(chain_tip, !is_mainnet);
+
+            println!("\n🔍 Scanning for spendable notes...");
+            let spendable_notes = scan_notes_for_sending(&wallet, &config.zebra_url).await?;
+            let active_pool = if ironwood_active {
+                nozy::shielded_pool::ShieldedPool::Ironwood
+            } else {
+                nozy::shielded_pool::ShieldedPool::Orchard
+            };
+            let pool_notes: Vec<_> = spendable_notes
+                .iter()
+                .filter(|n| !n.orchard_note.spent && n.pool == active_pool)
+                .cloned()
+                .collect();
+            if pool_notes.is_empty() {
+                return Err(NozyError::InvalidOperation(
+                    "No spendable notes found in the active pool. Run 'nozy sync --to-tip' first."
+                        .into(),
+                ));
+            }
+
+            let preview_fee = nozy::estimate_orchard_batch_fee_zatoshis(
+                outputs.len(),
+                max_memo_len,
+                true,
+                fee_block,
+            );
+            let (selected, fee_zatoshis) = nozy::resolve_covering_batch_send(
+                &pool_notes,
+                total_amount_zatoshis,
+                outputs.len(),
+                0,
+                max_memo_len,
+                fee_block,
+            )
+            .map_err(|e| {
+                eprintln!(
+                    "Estimated minimum batch fee (assuming change): {:.8} ZEC",
+                    preview_fee as f64 / 100_000_000.0
+                );
+                e
+            })?;
+            let selected_sum: u64 = selected.iter().map(|n| n.orchard_note.value).sum();
+            let total_with_fee = total_amount_zatoshis.saturating_add(fee_zatoshis);
+            let change_zatoshis = selected_sum.saturating_sub(total_with_fee);
+
+            println!("\n📋 Batch Transaction Summary");
+            println!("{}", "=".repeat(60));
+            for (idx, out) in outputs.iter().enumerate() {
+                let short = if out.address.len() > 28 {
+                    format!(
+                        "{}…{}",
+                        &out.address[..16],
+                        &out.address[out.address.len() - 10..]
+                    )
+                } else {
+                    out.address.clone()
+                };
+                print!(
+                    "  {:>2}. {:<28}  {:>14.8} ZEC",
+                    idx + 1,
+                    short,
+                    out.amount_zatoshis as f64 / 100_000_000.0
+                );
+                if let Some(m) = out.memo.as_deref() {
+                    if let Ok(text) = std::str::from_utf8(m) {
+                        print!("  [{}]", text);
+                    }
+                }
+                println!();
+            }
+            println!("{}", "-".repeat(60));
+            println!("  Recipients: {}", outputs.len());
+            println!(
+                "  Inputs:     {} note(s) ({:.8} ZEC)",
+                selected.len(),
+                selected_sum as f64 / 100_000_000.0
+            );
+            println!(
+                "  Pool:       {}",
+                if ironwood_active {
+                    "Ironwood"
+                } else {
+                    "Orchard"
+                }
+            );
+            println!(
+                "  Subtotal:   {:.8} ZEC",
+                total_amount_zatoshis as f64 / 100_000_000.0
+            );
+            println!(
+                "  Fee:        {:.8} ZEC",
+                fee_zatoshis as f64 / 100_000_000.0
+            );
+            println!(
+                "  Total:      {:.8} ZEC",
+                total_with_fee as f64 / 100_000_000.0
+            );
+            println!(
+                "  Change:     {:.8} ZEC",
+                change_zatoshis as f64 / 100_000_000.0
+            );
+            println!(
+                "  Network:    {}",
+                if is_mainnet {
+                    "MAINNET ⚠️"
+                } else {
+                    "TESTNET"
+                }
+            );
+            let egress = nozy::assess_send_egress(&config);
+            println!("  Submit:     {} — {}", egress.label, egress.summary);
+            if egress.show_stopgap {
+                println!("  Stopgap:    {}", egress.stopgap_url);
+            }
+            println!("{}", "=".repeat(60));
+
+            if dry_run {
+                println!("Dry run complete. No proof was built and nothing was broadcast.");
+                return Ok(());
+            }
+
+            use nozy::orchard_tx::OrchardTransactionBuilder;
+            let tx_builder_check = OrchardTransactionBuilder::new_async(false).await?;
+            if !tx_builder_check.get_proving_status().can_prove {
+                return Err(NozyError::InvalidOperation(
+                    "Cannot create proofs: proving system not ready. Run 'nozy proving --status' to check.".to_string(),
+                ));
+            }
+
+            if is_mainnet {
+                println!(
+                    "⚠️  WARNING: This will send REAL ZEC to {} recipients on MAINNET!",
+                    outputs.len()
+                );
+                println!("⚠️  This transaction cannot be undone!");
+                println!("Type 'SEND' (all caps) to confirm, or anything else to cancel:");
+            } else {
+                println!(
+                    "ℹ️  This will send ZEC to {} recipients on TESTNET (not real money)",
+                    outputs.len()
+                );
+                println!("Type 'yes' to continue, or anything else to cancel:");
+            }
+            use std::io::{self, Write};
+            print!("> ");
+            let _ = io::stdout().flush();
+            let mut input = String::new();
+            io::stdin()
+                .read_line(&mut input)
+                .map_err(|e| NozyError::InvalidOperation(format!("Failed to read input: {e}")))?;
+            let trimmed = input.trim();
+            let enable_broadcast = if is_mainnet {
+                trimmed == "SEND"
+            } else {
+                trimmed.eq_ignore_ascii_case("yes") || trimmed.eq_ignore_ascii_case("y")
+            };
+            if !enable_broadcast {
+                println!("❌ Batch transaction cancelled.");
+                return Ok(());
+            }
+
+            println!("\n🔨 Building batch transaction...");
+            let pilot = nozy::PilotSendOptions::for_send();
+            match nozy::build_and_broadcast_batch_transaction(
+                &zebra_client,
+                &spendable_notes,
+                &outputs,
+                Some(fee_zatoshis),
+                enable_broadcast,
+                &config.zebra_url,
+                pilot,
+            )
+            .await
+            {
+                Ok((txid, paid_fee)) => {
+                    println!("\n✅ Batch transaction sent!");
+                    println!("🆔 Transaction ID: {}", txid);
+                    println!("  Recipients: {}", outputs.len());
+                    println!(
+                        "  Subtotal:   {:.8} ZEC",
+                        total_amount_zatoshis as f64 / 100_000_000.0
+                    );
+                    println!("  Fee paid:   {:.8} ZEC", paid_fee as f64 / 100_000_000.0);
+                    println!(
+                        "  Total:      {:.8} ZEC",
+                        (total_amount_zatoshis + paid_fee) as f64 / 100_000_000.0
+                    );
+                }
+                Err(e) => {
+                    println!("❌ Failed to send batch: {}", e);
                     handle_insufficient_funds_error(&e);
                 }
             }
@@ -5718,7 +6090,7 @@ fn maybe_print_cli_art(cli: &Cli) {
         return;
     }
     match &cli.command {
-        Commands::Send { .. } => nozy::cli_art::print_send_shield(),
+        Commands::Send { .. } | Commands::SendMany { .. } => nozy::cli_art::print_send_shield(),
         Commands::Health { .. } | Commands::Tui { .. } => {}
         Commands::Status { json, watch, .. } if *json || *watch => {}
         Commands::Balance { json } if *json => {}
@@ -5759,6 +6131,39 @@ mod gift_card_cli_tests {
                 assert_eq!(label.as_deref(), Some("quest"));
             }
             _ => panic!("expected gift-card buy"),
+        }
+    }
+
+    #[test]
+    fn send_many_parses_repeated_to_file_and_dry_run() {
+        let cli = Cli::try_parse_from([
+            "nozy",
+            "send-many",
+            "--to",
+            "u1a=0.1:hello",
+            "--to",
+            "u1b=0.25",
+            "--file",
+            "payouts.csv",
+            "--memo",
+            "default",
+            "--dry-run",
+        ])
+        .expect("send-many should parse");
+        match cli.command {
+            Commands::SendMany {
+                to,
+                file,
+                memo,
+                dry_run,
+                ..
+            } => {
+                assert_eq!(to, vec!["u1a=0.1:hello", "u1b=0.25"]);
+                assert_eq!(file.as_deref(), Some(std::path::Path::new("payouts.csv")));
+                assert_eq!(memo.as_deref(), Some("default"));
+                assert!(dry_run);
+            }
+            _ => panic!("expected send-many"),
         }
     }
 
