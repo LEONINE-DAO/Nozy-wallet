@@ -37,7 +37,7 @@
   },
   "devDependencies": {
     "@solar-icons/react": "^1.1.1",
-    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/postcss": "^4.3.5",
     "@tanstack/react-query": "^5.108.7",
     "@tauri-apps/cli": "2.12.6",
     "@types/react": "^19.3.3",
