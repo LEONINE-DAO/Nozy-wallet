@@ -51,7 +51,7 @@
     "rimraf": "^6.1.4",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.75.0",
-    "vite": "^8.3.8"
+    "vite": "^8.4.4"
   },
   "optionalDependencies": {
     "@emnapi/core": "1.11.3",
