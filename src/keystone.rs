@@ -32,7 +32,7 @@ use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 
 pub use crate::pczt_airgap::{
-    decode_pczt_ur_frames, encode_pczt_ur_frames, export_ufvk_from_wallet,
+    decode_pczt_ur_frames, encode_pczt_ur_frames, export_ufvk_for_account, export_ufvk_from_wallet,
     orchard_spending_key_from_wallet, redact_pczt_for_signer, sign_pczt_orchard_spends,
     unwrap_pczt_cbor, validate_ufvk, wrap_pczt_cbor, DEFAULT_UR_FRAGMENT_SIZE, UR_TYPE_ZCASH_PCZT,
 };

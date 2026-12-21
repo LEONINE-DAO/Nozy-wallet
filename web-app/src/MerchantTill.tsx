@@ -60,6 +60,9 @@ export function MerchantTill({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [viewingKey, setViewingKey] = useState("");
+  const [shopAddress, setShopAddress] = useState("");
+  const [keyCopied, setKeyCopied] = useState(false);
   const syncing = useRef(false);
 
   const refreshList = useCallback(async () => {
@@ -79,15 +82,16 @@ export function MerchantTill({
   }, [business, refreshList]);
 
   useEffect(() => {
-    if (!active || (active.status !== "open" && active.status !== "detected")) return;
-    const id = active.invoice_id;
+    if (!business) return;
     let cancelled = false;
+    const saleOpen = active?.status === "open" || active?.status === "detected";
+    const id = saleOpen ? active?.invoice_id : undefined;
     const check = async () => {
       if (syncing.current || cancelled) return;
       syncing.current = true;
       try {
         await api.sync(password || undefined).catch(() => undefined);
-        if (cancelled) return;
+        if (cancelled || !id) return;
         const next = await api.getInvoice(id);
         if (cancelled) return;
         setActive((cur) => (cur?.invoice_id === id ? next : cur));
@@ -99,12 +103,12 @@ export function MerchantTill({
       }
     };
     void check();
-    const timer = setInterval(() => void check(), 20000);
+    const timer = setInterval(() => void check(), saleOpen ? 8000 : 20000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [active?.invoice_id, active?.status, password]);
+  }, [business, active?.invoice_id, active?.status, password]);
 
   async function createCharge() {
     setError("");
@@ -114,7 +118,7 @@ export function MerchantTill({
       return;
     }
     if (!business) {
-      setError("Switch to Business before charging a customer.");
+      setError("Unlock the business wallet before charging a customer.");
       return;
     }
     setBusy(true);
@@ -171,7 +175,7 @@ export function MerchantTill({
         <p className="text-sm text-zinc-400">Open your wallet above to start a sale.</p>
       ) : !business ? (
         <p className="text-sm text-amber-300">
-          Switch to your business wallet above before taking a payment.
+          Unlock the business wallet to take a payment.
         </p>
       ) : null}
 
@@ -214,6 +218,56 @@ export function MerchantTill({
       >
         {busy ? "Working…" : "Show payment code"}
       </button>
+
+      {business && (
+        <div className="space-y-2 rounded-lg border border-zinc-800 p-3">
+          <h3 className="text-sm font-semibold text-zinc-200">Website checkout</h3>
+          <p className="text-sm text-zinc-400">
+            Export the business viewing key and paste it into the NozyPay desk. The key can see
+            payments and cannot spend. Each website sale settles to this business wallet.
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            className="rounded-lg border border-zinc-600 px-3 py-2 text-sm disabled:opacity-50"
+            onClick={() => {
+              void (async () => {
+                setBusy(true);
+                setError("");
+                try {
+                  const exported = await api.exportBusinessViewingKey(password);
+                  setViewingKey(exported.ufvk);
+                  setShopAddress(exported.payment_address);
+                  setKeyCopied(false);
+                } catch (e) {
+                  setError(merchantMessage(e, "Could not export the viewing key"));
+                } finally {
+                  setBusy(false);
+                }
+              })();
+            }}
+          >
+            Export business viewing key
+          </button>
+          {shopAddress && (
+            <p className="break-all font-mono text-xs text-zinc-400">{shopAddress}</p>
+          )}
+          {viewingKey && (
+            <div className="space-y-2">
+              <p className="break-all font-mono text-xs text-zinc-300">{viewingKey}</p>
+              <button
+                type="button"
+                className="rounded-lg border border-zinc-600 px-3 py-2 text-sm"
+                onClick={() => {
+                  void navigator.clipboard.writeText(viewingKey).then(() => setKeyCopied(true));
+                }}
+              >
+                {keyCopied ? "Viewing key copied" : "Copy viewing key"}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {error && <p className="text-sm text-red-400">{error}</p>}
 

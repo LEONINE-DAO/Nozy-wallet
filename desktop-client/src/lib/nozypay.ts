@@ -36,8 +36,8 @@ export async function nozypayHealth(baseUrl: string): Promise<{
 
 export async function nozypayCreateInvoice(
   baseUrl: string,
+  apiKey: string,
   body: {
-    payment_address: string;
     amount_zec: number;
     memo?: string;
     product_name?: string;
@@ -45,12 +45,12 @@ export async function nozypayCreateInvoice(
     fiat_currency?: string;
   },
 ): Promise<NozyPayInvoice> {
-  if (/^t[123m]/i.test(body.payment_address.trim())) {
-    throw new Error("Transparent ZEC is not supported by NozyPay");
-  }
   const res = await fetch(`${normalizeBase(baseUrl)}/api/invoices`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${apiKey.trim()}`,
+    },
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));

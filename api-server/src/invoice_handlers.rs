@@ -136,6 +136,58 @@ pub async fn get_invoice_qr(
     })))
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct ViewingKeyBody {
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+/// POST `/api/business/viewing-key`
+/// Returns the business-account viewing key. The spending key stays in the wallet.
+pub async fn export_business_viewing_key(
+    Json(body): Json<ViewingKeyBody>,
+) -> Result<ResponseJson<serde_json::Value>, (StatusCode, ResponseJson<serde_json::Value>)> {
+    let config = nozy::load_config();
+    if config.active_role != nozy::WalletRole::Business {
+        return Err(error_response(
+            StatusCode::BAD_REQUEST,
+            "Switch to Business profile before exporting the website viewing key.",
+        ));
+    }
+
+    let (wallet, _storage) = load_wallet_with_password(body.password)
+        .await
+        .map_err(|e| error_response(StatusCode::UNAUTHORIZED, e))?;
+
+    let net = if config.network == "testnet" {
+        zcash_protocol::consensus::NetworkType::Test
+    } else {
+        zcash_protocol::consensus::NetworkType::Main
+    };
+    let ufvk = nozy::export_ufvk_for_account(&wallet, net, 1).map_err(|e| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Failed to export business viewing key: {e}"),
+        )
+    })?;
+    nozy::validate_ufvk(&ufvk, net).map_err(|e| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Business viewing key validation failed: {e}"),
+        )
+    })?;
+    let payment_address = wallet
+        .generate_orchard_address(1, 0, net)
+        .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(ResponseJson(serde_json::json!({
+        "ufvk": ufvk,
+        "payment_address": payment_address,
+        "orchard_account": 1,
+        "network": config.network,
+    })))
+}
+
 /// POST `/api/business/invoices/{id}/cancel`
 pub async fn cancel_invoice(
     Path(id): Path<String>,

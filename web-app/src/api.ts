@@ -1,10 +1,31 @@
 const STORAGE_KEY = "nozy_web_api_base";
 const STORAGE_CODE = "nozy_web_wallet_code";
+const DEFAULT_API = "http://127.0.0.1:3000";
+
+export function isLocalCompanionUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:") return false;
+    return parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  } catch {
+    return false;
+  }
+}
 
 export function getApiBase(): string {
-  return (
-    localStorage.getItem(STORAGE_KEY)?.replace(/\/$/, "") || "http://127.0.0.1:3000"
-  );
+  const stored = localStorage.getItem(STORAGE_KEY)?.replace(/\/$/, "");
+  if (stored && isLocalCompanionUrl(stored)) return stored;
+  return DEFAULT_API;
+}
+
+export function setApiBase(url: string) {
+  const trimmed = url.trim().replace(/\/$/, "");
+  if (!isLocalCompanionUrl(trimmed)) {
+    throw new Error(
+      "This page talks only to the Nozy companion on this computer (http://127.0.0.1:3000).",
+    );
+  }
+  localStorage.setItem(STORAGE_KEY, trimmed);
 }
 
 export function getWalletCode(): string {
@@ -31,13 +52,9 @@ export function merchantMessage(err: unknown, fallback: string): string {
     return "Can't reach your wallet on this computer. Open Nozy, then try again.";
   }
   if (/switch to business/i.test(raw)) {
-    return "Switch to your business wallet before taking a payment.";
+    return "Unlock the business wallet before taking a payment.";
   }
   return raw || fallback;
-}
-
-export function setApiBase(url: string) {
-  localStorage.setItem(STORAGE_KEY, url.replace(/\/$/, ""));
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -60,6 +77,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new Error(msg);
   }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -75,11 +93,95 @@ export type Profile = {
   network: string;
 };
 
+export type Health = {
+  status: string;
+  service?: string;
+  version?: string;
+  nozy_wallet?: string;
+};
+
+export type WalletExists = {
+  exists: boolean;
+  has_password: boolean;
+};
+
+export type WalletStatus = {
+  balance_zec: number;
+  available_zec: number;
+  confirmed_zec: number;
+  pending_zec: number;
+  unspent_note_count: number;
+  last_sync_height?: number | null;
+  current_block_height?: number | null;
+  blocks_behind?: number | null;
+  witness_lag_blocks: number;
+  witness_fresh_for_send: boolean;
+  ready_for_send: boolean;
+};
+
+export type SyncResult = {
+  success: boolean;
+  balance_zec: number;
+  notes_found: number;
+  last_scan_height: number;
+  chain_tip: number;
+  already_synced: boolean;
+  message: string;
+};
+
+export type SendResult = {
+  success: boolean;
+  txid?: string | null;
+  message: string;
+};
+
+export type FeeEstimate = {
+  fee_zatoshis: number;
+  fee_zec: number;
+  standard_fee_zatoshis: number;
+  inclusion_fee_zatoshis: number;
+  priority: boolean;
+};
+
+export type HistoryTx = {
+  txid: string;
+  transaction_type?: string;
+  type?: string;
+  status?: string;
+  amount_zatoshis?: number;
+  amount_zec?: number;
+  fee_zec?: number;
+  recipient?: string | null;
+  recipient_address?: string | null;
+  block_height?: number | null;
+  confirmations?: number | null;
+  created_at?: string | null;
+  memo?: string | null;
+};
+
+export type ZnsResolve = {
+  name: string;
+  found: boolean;
+  registration?: {
+    name: string;
+    address: string;
+  };
+};
+
 export const api = {
-  getProfile: (password?: string) => {
-    const q = password ? `?password=${encodeURIComponent(password)}` : "";
-    return request<Profile>(`/api/profile${q}`);
-  },
+  health: () => request<Health>("/health"),
+  walletExists: () => request<WalletExists>("/api/wallet/exists"),
+  unlock: (password: string) =>
+    request<string>("/api/wallet/unlock", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  getProfile: () => request<Profile>("/api/profile"),
+  loadProfile: (password: string) =>
+    request<Profile>("/api/profile", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
   updateProfile: (body: {
     password?: string;
     role?: string;
@@ -99,13 +201,49 @@ export const api = {
     }>("/api/zns/link", { method: "POST", body: JSON.stringify(body) }),
   unlinkZns: () =>
     request<{ linked: boolean }>("/api/zns/link", { method: "DELETE" }),
+  resolveZns: (name: string, network?: string) =>
+    request<ZnsResolve>("/api/zns/resolve", {
+      method: "POST",
+      body: JSON.stringify({ name, network }),
+    }),
   getBalance: () =>
-    request<{ balance_zec: number; available_zec?: number }>("/api/balance"),
+    request<{
+      balance_zec: number;
+      available_zec?: number;
+      confirmed_zec?: number;
+      pending_zec?: number;
+    }>("/api/balance"),
+  getStatus: () => request<WalletStatus>("/api/wallet/status"),
   sync: (password?: string) =>
-    request<{ success: boolean }>("/api/sync", {
+    request<SyncResult>("/api/sync", {
       method: "POST",
       body: JSON.stringify({ password: password ?? null }),
     }),
+  estimateFee: (memo?: string, priority = false) => {
+    const params = new URLSearchParams();
+    params.set("priority", priority ? "true" : "false");
+    if (memo?.trim()) params.set("memo", memo.trim());
+    return request<FeeEstimate>(`/api/transaction/fee-estimate?${params.toString()}`);
+  },
+  send: (body: {
+    password: string;
+    recipient: string;
+    amount_zatoshis: number;
+    memo?: string;
+    priority?: boolean;
+  }) =>
+    request<SendResult>("/api/transaction/send", {
+      method: "POST",
+      body: JSON.stringify({
+        password: body.password,
+        recipient: body.recipient,
+        amount_zatoshis: body.amount_zatoshis,
+        memo: body.memo,
+        priority: body.priority ?? false,
+      }),
+    }),
+  history: () =>
+    request<{ transactions: HistoryTx[]; total: number }>("/api/transaction/history"),
   createInvoice: (body: {
     amount_zec: number;
     product_name?: string;
@@ -124,6 +262,16 @@ export const api = {
     request<MerchantInvoice>(`/api/business/invoices/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
       body: JSON.stringify({}),
+    }),
+  exportBusinessViewingKey: (password: string) =>
+    request<{
+      ufvk: string;
+      payment_address: string;
+      orchard_account: number;
+      network: string;
+    }>("/api/business/viewing-key", {
+      method: "POST",
+      body: JSON.stringify({ password }),
     }),
   createGiftCard: (body: { amount_zec: number; label?: string; password?: string }) =>
     request<GiftCardCreated>("/api/gift-cards", {

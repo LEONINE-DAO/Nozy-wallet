@@ -3,6 +3,7 @@
 **Status:** Active — local POS in Nozy; hosted multi-merchant gateway in [ZekuraPay](https://github.com/Lowo88/ZekuraPay) (Anypay-inspired fork).  
 **Infra lock (2026-09-14):** Public app on `lwd.nozywallet.org` is shielded invoices. Detect on this node. Settle to **the merchant’s** Nozy UA. **Do not** settle customer money into `api.nozywallet.org`.  
 **Parent backlog:** [`BUSINESS_ZEC_ZNS_TODO.md`](BUSINESS_ZEC_ZNS_TODO.md) (Phase 3b) · [#85](https://github.com/LEONINE-DAO/Nozy-wallet/issues/85)  
+**Pitch notes:** [`announcements/BUSINESS_WALLET_MERCHANT_PITCH.md`](announcements/BUSINESS_WALLET_MERCHANT_PITCH.md)  
 **Deploy reference:** [`nozy-mobile/VPS-DEPLOY.md`](../nozy-mobile/VPS-DEPLOY.md)
 
 ---
@@ -47,10 +48,20 @@ nozywallet-api        --local POS only--  the operator's own till
 
 After sync, `match_notes_after_sync` marks matching open invoices **confirmed**.
 
+## Website checkout
+
+The shop site does not talk to the local companion. It talks to NozyPay.
+
+1. Unlock the Nozy business wallet and export the business viewing key (`POST /api/business/viewing-key`).
+2. Register that viewing key on the NozyPay desk. The desk returns an API key for the shop server.
+3. The shop server creates an invoice with that API key and sends the customer to `/pay/<invoice id>`.
+4. NozyPay watches the chain with the viewing key. The shop marks the order paid only after the invoice is `confirmed`.
+5. Spending stays in Nozy. The viewing key cannot spend.
+
 ## Desktop
 
 - **Send:** paste `zcash:…` ZIP-321 URI → address / amount / memo (rejects `t1`/`t3`)
-- **Business panel:** optional ZekuraPay API URL → create hosted invoice QR
+- **Business panel:** optional ZekuraPay API URL and API key → create hosted invoice QR
 
 ## Zakura
 

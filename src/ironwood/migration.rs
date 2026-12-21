@@ -2724,6 +2724,7 @@ mod tests {
                 rseed_bytes: None,
                 spent_in_txid: None,
                 pool: crate::shielded_pool::ShieldedPool::Orchard,
+                account: 0,
             }
         }
 

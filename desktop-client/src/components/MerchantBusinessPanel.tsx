@@ -17,6 +17,8 @@ import { formatErrorForDisplay } from "../utils/errors";
 export function MerchantBusinessPanel({ compact = false }: { compact?: boolean }) {
   const nozypayUrl = useSettingsStore((s) => s.nozypayUrl);
   const setNozypayUrl = useSettingsStore((s) => s.setNozypayUrl);
+  const nozypayApiKey = useSettingsStore((s) => s.nozypayApiKey);
+  const setNozypayApiKey = useSettingsStore((s) => s.setNozypayApiKey);
   const [role, setRole] = useState("personal");
   const [displayName, setDisplayName] = useState("");
   const [linkedDisplay, setLinkedDisplay] = useState<string | null>(null);
@@ -24,6 +26,7 @@ export function MerchantBusinessPanel({ compact = false }: { compact?: boolean }
   const [linkName, setLinkName] = useState("");
   const [busy, setBusy] = useState(false);
   const [zkpUrlDraft, setZkpUrlDraft] = useState(nozypayUrl);
+  const [zkpKeyDraft, setZkpKeyDraft] = useState(nozypayApiKey);
   const [sellAmount, setSellAmount] = useState("0.05");
   const [zkpInvoice, setZkpInvoice] = useState<NozyPayInvoice | null>(null);
 
@@ -209,6 +212,12 @@ export function MerchantBusinessPanel({ compact = false }: { compact?: boolean }
           onChange={(e) => setZkpUrlDraft(e.target.value)}
           placeholder="http://127.0.0.1:8080"
         />
+        <Input
+          label="NozyPay API key"
+          value={zkpKeyDraft}
+          onChange={(e) => setZkpKeyDraft(e.target.value)}
+          placeholder="Paste the key from the NozyPay desk"
+        />
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
@@ -216,6 +225,7 @@ export function MerchantBusinessPanel({ compact = false }: { compact?: boolean }
             disabled={busy}
             onClick={() => {
               setNozypayUrl(zkpUrlDraft);
+              setNozypayApiKey(zkpKeyDraft);
               toast.success("NozyPay URL saved");
             }}
           >
@@ -243,7 +253,7 @@ export function MerchantBusinessPanel({ compact = false }: { compact?: boolean }
             Test
           </Button>
         </div>
-        {businessAddress && nozypayUrl.trim() ? (
+        {nozypayUrl.trim() && nozypayApiKey.trim() ? (
           <div className="space-y-2">
             <Input
               label="Sale amount (ZEC)"
@@ -258,8 +268,7 @@ export function MerchantBusinessPanel({ compact = false }: { compact?: boolean }
                 try {
                   const amt = Number(sellAmount);
                   if (!(amt > 0)) throw new Error("Enter a positive amount");
-                  const inv = await nozypayCreateInvoice(nozypayUrl, {
-                    payment_address: businessAddress,
+                  const inv = await nozypayCreateInvoice(nozypayUrl, nozypayApiKey, {
                     amount_zec: amt,
                     memo: displayName || "nozy-sell",
                     product_name: displayName || undefined,

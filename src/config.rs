@@ -76,6 +76,11 @@ pub struct WalletConfig {
 
     pub last_scan_height: Option<u32>,
 
+    /// Lowest block already scanned for business account 1, walking back from the tip.
+    /// `None` means account 1 history has not been backfilled. Tip scans still include account 1.
+    #[serde(default)]
+    pub business_scan_height: Option<u32>,
+
     #[serde(default = "default_theme")]
     pub theme: String,
 
@@ -269,6 +274,7 @@ impl Default for WalletConfig {
             crosslink_url: default_crosslink_url(),
             network: default_network(),
             last_scan_height: None,
+            business_scan_height: None,
             theme: default_theme(),
             backend: default_backend(),
             protocol: default_protocol(),
@@ -534,6 +540,20 @@ pub fn update_last_scan_height(height: u32) -> NozyResult<()> {
         return Ok(());
     }
     config.last_scan_height = Some(next);
+    save_config(&config)
+}
+
+/// Record the lowest block scanned for business account 1. Only moves toward older blocks.
+pub fn update_business_scan_height(height: u32) -> NozyResult<()> {
+    let mut config = load_config();
+    let next = match config.business_scan_height {
+        Some(prev) => prev.min(height),
+        None => height,
+    };
+    if config.business_scan_height == Some(next) {
+        return Ok(());
+    }
+    config.business_scan_height = Some(next);
     save_config(&config)
 }
 

@@ -248,6 +248,10 @@ async fn main() -> anyhow::Result<()> {
             post(invoice_handlers::cancel_invoice),
         )
         .route(
+            "/api/business/viewing-key",
+            post(invoice_handlers::export_business_viewing_key),
+        )
+        .route(
             "/api/gift-cards",
             post(gift_card_handlers::create_gift_card),
         )

@@ -3,13 +3,14 @@
 //! See [`docs/rfcs/WALLET_SYNC_UNIFIED_ARCHITECTURE.md`](../docs/rfcs/WALLET_SYNC_UNIFIED_ARCHITECTURE.md).
 
 use crate::config::{
-    load_config, update_last_scan_height, update_last_tip_sync_unix, WalletConfig,
+    load_config, set_last_scan_height, update_business_scan_height, update_last_scan_height,
+    update_last_tip_sync_unix, WalletConfig,
 };
 use crate::error::{NozyError, NozyResult};
 use crate::hd_wallet::HDWallet;
 use crate::notes::{
-    load_wallet_notes, merge_scanned_notes, save_wallet_notes, wallet_unspent_balance_zatoshis,
-    NoteScanner,
+    load_wallet_notes, load_wallet_scan_cursor, merge_scanned_notes, record_wallet_scan_cursor,
+    save_wallet_notes, wallet_unspent_balance_for_active_account, NoteScanner,
 };
 use crate::orchard_tx::refresh_cached_witnesses_to_tip;
 use crate::send_readiness::{max_serialized_witness_lag_blocks, MAX_SEND_WITNESS_LAG_BLOCKS};
@@ -203,11 +204,15 @@ fn default_first_scan_start(config: &WalletConfig) -> u32 {
 
 /// When `notes.json` is empty, scan full history to tip instead of trusting
 /// `last_scan_height` (avoids "already synced" with zero balance).
+///
+/// A scan cursor on the note cache resumes an interrupted backfill. Without that
+/// cursor, a tip checkpoint must not skip history: the cache may have been wiped.
 pub(crate) fn apply_empty_cache_backfill(
     range: &mut ScanRange,
     config: &WalletConfig,
     options: &WalletSyncOptions,
     notes_before: &[crate::notes::SerializableOrchardNote],
+    scanned_through: Option<u32>,
 ) {
     if !notes_before.is_empty() {
         return;
@@ -217,8 +222,26 @@ pub(crate) fn apply_empty_cache_backfill(
     if options.start_height.is_some() || options.end_height.is_some() {
         return;
     }
-    range.scan_start = default_first_scan_start(config);
+    let floor = default_first_scan_start(config);
+    range.scan_start = match scanned_through {
+        Some(cursor) => cursor.saturating_add(1).max(floor),
+        None => floor,
+    };
     range.scan_end = range.chain_tip;
+}
+
+/// Drop a tip checkpoint that the empty cache cannot justify, so the UI shows the real scan.
+fn regress_checkpoint_for_empty_backfill(scan_start: u32, config: &WalletConfig) -> NozyResult<()> {
+    let floor_checkpoint = scan_start.saturating_sub(1);
+    if config
+        .last_scan_height
+        .is_some_and(|last| last > floor_checkpoint)
+    {
+        set_last_scan_height(floor_checkpoint)?;
+        let _ = crate::wallet_profiles::set_active_profile_scan_height(floor_checkpoint);
+    }
+    record_wallet_scan_cursor(floor_checkpoint)?;
+    Ok(())
 }
 
 /// Highest known height from cached notes (discovery block or witness tip).
@@ -557,8 +580,31 @@ pub async fn sync_wallet_notes(
     }
     // An emptied cache after a chain reset is not a first scan. Backfill would
     // walk from the default start height to tip.
+    let scanned_through = load_wallet_scan_cursor().unwrap_or(None);
     if removed == 0 {
-        apply_empty_cache_backfill(&mut range, &config, &options, &notes_before);
+        apply_empty_cache_backfill(
+            &mut range,
+            &config,
+            &options,
+            &notes_before,
+            scanned_through,
+        );
+        if notes_before.is_empty()
+            && options.start_height.is_none()
+            && options.end_height.is_none()
+            && range.scan_start <= range.scan_end
+        {
+            regress_checkpoint_for_empty_backfill(range.scan_start, &config).map_err(|e| {
+                WalletSyncError::with_range(
+                    WalletSyncPhase::Checkpoint,
+                    e,
+                    None,
+                    Some(range.scan_start),
+                    Some(range.scan_end),
+                    Some(chain_tip),
+                )
+            })?;
+        }
     }
     apply_cached_notes_resume(&mut range, &config, &options, &notes_before);
     apply_start_height_obfuscation(&mut range, &config, &options);
@@ -572,6 +618,7 @@ pub async fn sync_wallet_notes(
 
     // Block scan caught up but Orchard witnesses may still lag — refresh witnesses to tip.
     if range.scan_start > range.scan_end {
+        let notes_before = catch_up_business_account(wallet, &zebra_client, notes_before).await?;
         return finish_caught_up_sync(wallet, &zebra_client, notes_before, &range, &config, 0)
             .await;
     }
@@ -707,9 +754,21 @@ pub async fn sync_wallet_notes(
             chain_tip_opt,
         )
     })?;
+    record_wallet_scan_cursor(range.scan_end).map_err(|e| {
+        WalletSyncError::with_range(
+            WalletSyncPhase::Checkpoint,
+            e,
+            None,
+            scan_start,
+            scan_end,
+            chain_tip_opt,
+        )
+    })?;
     let checkpoint = load_config().last_scan_height.unwrap_or(range.scan_end);
     let _ = crate::wallet_profiles::touch_active_profile_scan_height(checkpoint);
     record_tip_sync_if_caught_up(checkpoint, range.chain_tip);
+    note_business_scan_progress(range.scan_start, range.scan_end, &load_config());
+    cached_notes = catch_up_business_account(wallet, &zebra_client, cached_notes).await?;
 
     let new_notes_in_scan = cached_notes.len().saturating_sub(total_before);
     let blocks_scanned = range
@@ -720,8 +779,11 @@ pub async fn sync_wallet_notes(
     cached_notes = reload_wallet_notes()?;
     match_merchant_invoices(&cached_notes);
 
-    let balance_zatoshis = wallet_unspent_balance_zatoshis(&cached_notes);
-    let unspent_notes = cached_notes.iter().filter(|n| !n.spent).count();
+    let balance_zatoshis = wallet_unspent_balance_for_active_account(&cached_notes);
+    let unspent_notes = cached_notes
+        .iter()
+        .filter(|n| !n.spent && n.account == load_config().active_orchard_account())
+        .count();
 
     Ok(WalletSyncResult {
         balance_zatoshis,
@@ -779,6 +841,123 @@ fn witness_catchup_target_height(
 }
 
 const WITNESS_BOOTSTRAP_HEIGHTS_PER_ROUND: usize = 8;
+
+/// Next historical chunk for business account 1, newest blocks first.
+///
+/// `business_scan_height` is the lowest height already covered. `None` starts at the
+/// most recent window under `last_scan_height`, so a payment from the last few
+/// thousand blocks shows up before the rest of history is rescanned.
+pub fn business_catchup_chunk(
+    business_scan_height: Option<u32>,
+    last_scan_height: Option<u32>,
+    network: &str,
+) -> Option<(u32, u32)> {
+    let target = last_scan_height?;
+    let floor = if network == "testnet" {
+        1
+    } else {
+        MAINNET_DEFAULT_SCAN_START
+    };
+    if target < floor {
+        return None;
+    }
+    let batch = DEFAULT_INCREMENTAL_BATCH.max(1);
+    match business_scan_height {
+        Some(low) if low <= floor => None,
+        Some(low) => {
+            let end = low.saturating_sub(1);
+            if end < floor {
+                return None;
+            }
+            let start = end.saturating_sub(batch.saturating_sub(1)).max(floor);
+            Some((start, end))
+        }
+        None => {
+            let start = target.saturating_sub(batch.saturating_sub(1)).max(floor);
+            Some((start, target))
+        }
+    }
+}
+
+fn note_business_scan_progress(scan_start: u32, _scan_end: u32, config: &WalletConfig) {
+    let floor = default_first_scan_start(config);
+    if scan_start <= floor {
+        let _ = update_business_scan_height(floor);
+    }
+}
+
+async fn catch_up_business_account(
+    wallet: &HDWallet,
+    zebra_client: &ZebraClient,
+    notes_before: Vec<crate::notes::SerializableOrchardNote>,
+) -> Result<Vec<crate::notes::SerializableOrchardNote>, WalletSyncError> {
+    let config = load_config();
+    let Some((start, end)) = business_catchup_chunk(
+        config.business_scan_height,
+        config.last_scan_height,
+        &config.network,
+    ) else {
+        return Ok(notes_before);
+    };
+
+    let notes_path = crate::paths::get_wallet_data_dir().join("notes.json");
+    let mut note_scanner = if notes_path.exists() {
+        NoteScanner::with_index_file(wallet, zebra_client.clone(), &notes_path).map_err(|e| {
+            WalletSyncError::with_range(
+                WalletSyncPhase::LoadNotes,
+                e,
+                None,
+                Some(start),
+                Some(end),
+                config.last_scan_height,
+            )
+        })?
+    } else {
+        NoteScanner::new(wallet, zebra_client.clone())
+    };
+    let (scan_result, _) = note_scanner
+        .scan_notes(Some(start), Some(end))
+        .await
+        .map_err(|e| {
+            WalletSyncError::with_range(
+                WalletSyncPhase::Scan,
+                e,
+                None,
+                Some(start),
+                Some(end),
+                config.last_scan_height,
+            )
+        })?;
+    let mut cached_notes = notes_before;
+    merge_scanned_notes(&mut cached_notes, &scan_result.notes);
+    save_wallet_notes(&cached_notes).map_err(|e| {
+        WalletSyncError::with_range(
+            WalletSyncPhase::Persist,
+            e,
+            None,
+            Some(start),
+            Some(end),
+            config.last_scan_height,
+        )
+    })?;
+    update_business_scan_height(start).map_err(|e| {
+        WalletSyncError::with_range(
+            WalletSyncPhase::Checkpoint,
+            e,
+            None,
+            Some(start),
+            Some(end),
+            config.last_scan_height,
+        )
+    })?;
+    match_merchant_invoices(&cached_notes);
+    tracing::info!(
+        scan_start = start,
+        scan_end = end,
+        "scanned business account history"
+    );
+    Ok(cached_notes)
+}
 
 fn match_merchant_invoices(notes: &[crate::notes::SerializableOrchardNote]) {
     match crate::merchant_invoices::match_notes_after_sync(notes) {
@@ -968,8 +1147,11 @@ async fn finish_caught_up_sync(
     }
 
     Ok(WalletSyncResult {
-        balance_zatoshis: wallet_unspent_balance_zatoshis(&notes_after_repair),
-        unspent_notes: notes_after_repair.iter().filter(|n| !n.spent).count(),
+        balance_zatoshis: wallet_unspent_balance_for_active_account(&notes_after_repair),
+        unspent_notes: notes_after_repair
+            .iter()
+            .filter(|n| !n.spent && n.account == load_config().active_orchard_account())
+            .count(),
         total_notes: notes_after_repair.len(),
         new_notes_in_scan: 0,
         scan_start: range.scan_start,
@@ -998,6 +1180,26 @@ mod tests {
             network: network.to_string(),
             ..WalletConfig::default()
         }
+    }
+
+    #[test]
+    fn business_catchup_starts_at_recent_blocks_when_never_scanned() {
+        let chunk = business_catchup_chunk(None, Some(3_052_500), "mainnet");
+        assert_eq!(chunk, Some((3_051_501, 3_052_500)));
+    }
+
+    #[test]
+    fn business_catchup_walks_backward() {
+        let chunk = business_catchup_chunk(Some(3_051_501), Some(3_052_500), "mainnet");
+        assert_eq!(chunk, Some((3_050_501, 3_051_500)));
+    }
+
+    #[test]
+    fn business_catchup_stops_when_caught_up() {
+        assert_eq!(
+            business_catchup_chunk(Some(3_050_000), Some(3_052_500), "mainnet"),
+            None
+        );
     }
 
     #[test]
@@ -1093,6 +1295,7 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: None,
             pool: crate::shielded_pool::ShieldedPool::Orchard,
+            account: 0,
         }];
         let chain_tip = 3_389_822;
         let target = witness_catchup_target_height(&notes, chain_tip);
@@ -1136,6 +1339,7 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: None,
             pool: crate::shielded_pool::ShieldedPool::Ironwood,
+            account: 0,
         }
     }
 
@@ -1160,6 +1364,7 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: None,
             pool: crate::shielded_pool::ShieldedPool::Orchard,
+            account: 0,
         }];
         let chain_tip = 3_389_822;
         assert_eq!(witness_catchup_target_height(&notes, chain_tip), chain_tip);
@@ -1171,7 +1376,7 @@ mod tests {
         let opts = WalletSyncOptions::default();
         let mut range = resolve_scan_range(&config, &opts, 3_380_000).unwrap();
         assert!(range.scan_start > range.scan_end);
-        apply_empty_cache_backfill(&mut range, &config, &opts, &[]);
+        apply_empty_cache_backfill(&mut range, &config, &opts, &[], None);
         assert_eq!(range.scan_start, MAINNET_DEFAULT_SCAN_START);
         assert_eq!(range.scan_end, 3_380_000);
     }
@@ -1182,9 +1387,28 @@ mod tests {
         let opts = WalletSyncOptions::to_tip();
         let mut range = resolve_scan_range(&config, &opts, 3_380_000).unwrap();
         assert_eq!(range.scan_end, 3_380_000);
-        apply_empty_cache_backfill(&mut range, &config, &opts, &[]);
+        apply_empty_cache_backfill(&mut range, &config, &opts, &[], None);
         assert_eq!(range.scan_start, MAINNET_DEFAULT_SCAN_START);
         assert_eq!(range.scan_end, 3_380_000);
+    }
+
+    #[test]
+    fn empty_cache_resumes_from_scan_cursor() {
+        let config = test_config(Some(3_380_000), "mainnet");
+        let opts = WalletSyncOptions::to_tip();
+        let mut range = resolve_scan_range(&config, &opts, 3_380_100).unwrap();
+        apply_empty_cache_backfill(&mut range, &config, &opts, &[], Some(3_200_000));
+        assert_eq!(range.scan_start, 3_200_001);
+        assert_eq!(range.scan_end, 3_380_100);
+    }
+
+    #[test]
+    fn empty_cache_with_cursor_at_tip_does_not_rescan_history() {
+        let config = test_config(Some(3_380_000), "mainnet");
+        let opts = WalletSyncOptions::to_tip();
+        let mut range = resolve_scan_range(&config, &opts, 3_380_000).unwrap();
+        apply_empty_cache_backfill(&mut range, &config, &opts, &[], Some(3_380_000));
+        assert!(range.scan_start > range.scan_end);
     }
 
     #[test]
@@ -1211,8 +1435,9 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: None,
             pool: crate::shielded_pool::ShieldedPool::Orchard,
+            account: 0,
         }];
-        apply_empty_cache_backfill(&mut range, &config, &opts, &cached);
+        apply_empty_cache_backfill(&mut range, &config, &opts, &cached, None);
         assert!(range.scan_start > range.scan_end);
     }
 
@@ -1241,6 +1466,7 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: None,
             pool: crate::shielded_pool::ShieldedPool::Orchard,
+            account: 0,
         }];
         apply_cached_notes_resume(&mut range, &config, &opts, &cached);
         assert_eq!(range.scan_start, 4_120_001);
@@ -1272,6 +1498,7 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: None,
             pool: crate::shielded_pool::ShieldedPool::Ironwood,
+            account: 0,
         }];
         apply_cached_notes_resume(&mut range, &config, &opts, &cached);
         assert_eq!(range.scan_start, 4_159_001);
@@ -1302,6 +1529,7 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: None,
             pool: crate::shielded_pool::ShieldedPool::Orchard,
+            account: 0,
         }];
         apply_cached_notes_resume(&mut range, &config, &opts, &cached);
         apply_incremental_batch_cap(&mut range, &opts);
@@ -1330,6 +1558,7 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: None,
             pool: crate::shielded_pool::ShieldedPool::Orchard,
+            account: 0,
         }];
 
         let scanned: Vec<SerializableOrchardNote> = vec![];
@@ -1360,6 +1589,7 @@ mod tests {
                 rseed_bytes: None,
                 spent_in_txid: None,
                 pool: crate::shielded_pool::ShieldedPool::Orchard,
+                account: 0,
             }
         }
 
@@ -1401,6 +1631,7 @@ mod tests {
                 rseed_bytes: None,
                 spent_in_txid: None,
                 pool: crate::shielded_pool::ShieldedPool::Orchard,
+                account: 0,
             }
         }
 
@@ -1433,6 +1664,7 @@ mod tests {
                 rseed_bytes: None,
                 spent_in_txid: None,
                 pool: crate::shielded_pool::ShieldedPool::Orchard,
+                account: 0,
             }
         }
 

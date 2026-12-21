@@ -123,6 +123,10 @@ pub struct NoteIndex {
     height_index: BTreeMap<u32, Vec<usize>>,
     #[serde(with = "json_index_keys::address_index")]
     address_index: HashMap<Vec<u8>, Vec<usize>>,
+    /// Highest block fully scanned into this cache. Empty caches use this to resume
+    /// a historical backfill instead of restarting at the Orchard floor every sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scanned_through: Option<u32>,
 }
 
 fn default_index_version() -> u32 {
@@ -137,7 +141,19 @@ impl NoteIndex {
             nullifier_index: HashMap::new(),
             height_index: BTreeMap::new(),
             address_index: HashMap::new(),
+            scanned_through: None,
         }
+    }
+
+    pub fn scanned_through(&self) -> Option<u32> {
+        self.scanned_through
+    }
+
+    pub fn set_scanned_through(&mut self, height: u32) {
+        self.scanned_through = Some(match self.scanned_through {
+            Some(prev) => prev.max(height),
+            None => height,
+        });
     }
 
     pub fn from_notes(notes: Vec<SerializableOrchardNote>) -> Self {
@@ -498,7 +514,9 @@ impl NoteIndex {
                         e
                     );
                     let notes = index.notes.clone();
+                    let scanned_through = index.scanned_through;
                     index = Self::from_notes(notes);
+                    index.scanned_through = scanned_through;
                 }
                 Ok(index)
             }
@@ -684,6 +702,7 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: None,
             pool: crate::shielded_pool::ShieldedPool::Orchard,
+            account: 0,
         }
     }
 
@@ -705,6 +724,22 @@ mod tests {
         loaded.validate_indexes().expect("loaded indexes valid");
         assert_eq!(loaded.count(), 2);
         assert_eq!(loaded.total_balance(), 350_000);
+        assert_eq!(loaded.scanned_through(), None);
+    }
+
+    #[test]
+    fn note_index_scan_cursor_roundtrip_and_legacy_default() {
+        let mut index = NoteIndex::new();
+        index.set_scanned_through(3_200_000);
+        index.set_scanned_through(3_100_000);
+        let json = serde_json::to_string(&index).expect("serialize cursor");
+        let loaded: NoteIndex = serde_json::from_str(&json).expect("deserialize cursor");
+        assert_eq!(loaded.scanned_through(), Some(3_200_000));
+
+        let legacy =
+            r#"{"version":2,"notes":[],"nullifier_index":{},"height_index":{},"address_index":{}}"#;
+        let loaded_legacy: NoteIndex = serde_json::from_str(legacy).expect("legacy v2");
+        assert_eq!(loaded_legacy.scanned_through(), None);
     }
 
     #[test]

@@ -28,6 +28,8 @@ interface SettingsState {
 
   /** Optional NozyPay gateway URL for hosted invoices (merchant dashboard). */
   nozypayUrl: string;
+  /** Shop API key returned once when the viewing key is registered on NozyPay. */
+  nozypayApiKey: string;
 
   onboardingFirstSyncDismissed: boolean;
   setOnboardingFirstSyncDismissed: (dismissed: boolean) => void;
@@ -55,6 +57,7 @@ interface SettingsState {
   setScreenshotProtection: (enabled: boolean) => void;
   setAttestPrivateNetworkForMigration: (enabled: boolean) => void;
   setNozypayUrl: (url: string) => void;
+  setNozypayApiKey: (key: string) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -72,6 +75,7 @@ export const useSettingsStore = create<SettingsState>()(
       screenshotProtection: true,
       attestPrivateNetworkForMigration: false,
       nozypayUrl: "",
+      nozypayApiKey: "",
       onboardingFirstSyncDismissed: false,
       setOnboardingFirstSyncDismissed: (dismissed) =>
         set({ onboardingFirstSyncDismissed: dismissed }),
@@ -101,6 +105,7 @@ export const useSettingsStore = create<SettingsState>()(
       setAttestPrivateNetworkForMigration: (enabled) =>
         set({ attestPrivateNetworkForMigration: enabled }),
       setNozypayUrl: (url) => set({ nozypayUrl: url.trim() }),
+      setNozypayApiKey: (key) => set({ nozypayApiKey: key.trim() }),
     }),
     {
       name: "nozy-settings-storage",

@@ -3,9 +3,11 @@ use crate::fee_policy::{estimate_orchard_send_fee_zatoshis, PilotSendOptions};
 use crate::{load_config, HDWallet, NoteScanner, WalletStorage, ZebraClient};
 use dialoguer::Password;
 pub fn cached_unspent_balance_zatoshis() -> NozyResult<u64> {
-    use crate::notes::{load_wallet_notes, wallet_unspent_balance_zatoshis};
+    use crate::notes::load_wallet_notes;
 
-    Ok(wallet_unspent_balance_zatoshis(&load_wallet_notes()?))
+    Ok(crate::notes::wallet_unspent_balance_for_active_account(
+        &load_wallet_notes()?,
+    ))
 }
 
 /// Orchard shielded balance from cache, with pending outbound sends subtracted for spendable amount.
@@ -26,7 +28,7 @@ pub struct WalletBalanceSnapshot {
 /// Load confirmed, pending, and available shielded balance from local wallet state.
 pub fn wallet_balance_snapshot() -> NozyResult<WalletBalanceSnapshot> {
     use crate::notes::{
-        load_wallet_notes, reconcile_wallet_spends_from_local_state,
+        load_wallet_notes, notes_for_account, reconcile_wallet_spends_from_local_state,
         wallet_unspent_balance_zatoshis,
     };
     use crate::paths::get_wallet_data_dir;
@@ -42,6 +44,7 @@ pub fn wallet_balance_snapshot() -> NozyResult<WalletBalanceSnapshot> {
     } else {
         Vec::new()
     };
+    let notes = notes_for_account(&notes, load_config().active_orchard_account());
 
     let confirmed_zatoshis = wallet_unspent_balance_zatoshis(&notes);
     let unspent_note_count = notes.iter().filter(|note| !note.spent).count();
@@ -343,38 +346,21 @@ pub async fn build_and_broadcast_transaction(
         println!("🆔 Network TXID: {}", transaction.txid);
 
         let tx_storage = SentTransactionStorage::new()?;
-        let spent_note_ids = if let Some(nullifier_hex) = &transaction.spent_nullifier_hex {
+        let spent_note_ids = transaction.spent_note_ids();
+        if !spent_note_ids.is_empty() {
             if let Err(e) = crate::notes::mark_wallet_notes_spent_by_nullifier_hex(
-                std::slice::from_ref(nullifier_hex),
+                &spent_note_ids,
                 Some(&transaction.txid),
             ) {
                 eprintln!("Warning: could not mark spent notes locally: {e}");
             }
-            vec![nullifier_hex.clone()]
-        } else {
-            use orchard::keys::FullViewingKey;
-            let spent_note = crate::orchard_tx::select_single_spend_note(
-                spendable_notes,
-                amount_zatoshis,
-                fee_zatoshis,
-            )?;
-            let fvk = FullViewingKey::from(&spent_note.spending_key);
-            let nullifier_hex =
-                hex::encode(spent_note.orchard_note.note.nullifier(&fvk).to_bytes());
-            if let Err(e) = crate::notes::mark_wallet_notes_spent_from_spendables(
-                std::slice::from_ref(spent_note),
-                Some(&transaction.txid),
-            ) {
-                eprintln!("Warning: could not mark spent notes locally: {e}");
-            }
-            vec![nullifier_hex]
-        };
+        }
 
         let mut tx_record = SentTransactionRecord::new_pilot(
             transaction.txid.clone(),
             recipient.to_string(),
             amount_zatoshis,
-            fee_zatoshis,
+            transaction.fee_zatoshis,
             memo.map(|m| m.to_vec()),
             spent_note_ids,
             pilot.priority,

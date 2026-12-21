@@ -29,6 +29,40 @@ use zip32::AccountId;
 
 use zcash_note_encryption::try_compact_note_decryption;
 
+/// Personal (0) and business (1) keys used in one block pass.
+struct ScanAccountKeys {
+    account: u32,
+    fvk: FullViewingKey,
+    ivk_external: IncomingViewingKey,
+    ivk_internal: IncomingViewingKey,
+    sk: SpendingKey,
+}
+
+fn derive_wallet_scan_accounts(wallet: &HDWallet) -> NozyResult<Vec<ScanAccountKeys>> {
+    let mnemonic = wallet.get_mnemonic_object();
+    let mut seed_bytes = mnemonic.to_seed("").to_vec();
+    let secure_seed = SecureSeed::new(seed_bytes.clone());
+    let mut accounts = Vec::with_capacity(2);
+    for account in [0u32, 1u32] {
+        let account_id = AccountId::try_from(account)
+            .map_err(|e| NozyError::KeyDerivation(format!("Invalid account ID: {:?}", e)))?;
+        let sk =
+            SpendingKey::from_zip32_seed(secure_seed.as_bytes(), 133, account_id).map_err(|e| {
+                NozyError::KeyDerivation(format!("Failed to derive Orchard spending key: {:?}", e))
+            })?;
+        let fvk = FullViewingKey::from(&sk);
+        accounts.push(ScanAccountKeys {
+            account,
+            ivk_external: fvk.to_ivk(orchard::keys::Scope::External),
+            ivk_internal: fvk.to_ivk(orchard::keys::Scope::Internal),
+            fvk,
+            sk,
+        });
+    }
+    zeroize_bytes(&mut seed_bytes);
+    Ok(accounts)
+}
+
 #[derive(Debug, Clone)]
 pub struct OrchardNote {
     pub note: Note,
@@ -39,6 +73,8 @@ pub struct OrchardNote {
     pub txid: String,
     pub spent: bool,
     pub memo: Vec<u8>,
+    /// ZIP-32 Orchard account. Personal is 0, business is 1.
+    pub account: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +182,9 @@ pub struct SerializableOrchardNote {
     /// Shielded value pool (Orchard legacy vs Ironwood NU6.3+). Defaults to Orchard for v2 notes.
     #[serde(default)]
     pub pool: ShieldedPool,
+    /// ZIP-32 Orchard account that decrypted this note. Missing on older caches means account 0.
+    #[serde(default)]
+    pub account: u32,
 }
 
 impl SerializableOrchardNote {
@@ -217,6 +256,7 @@ impl SerializableOrchardNote {
             txid: self.txid.clone(),
             spent: self.spent,
             memo: self.memo.clone(),
+            account: self.account,
         })
     }
 }
@@ -230,16 +270,21 @@ pub fn load_spendable_notes_from_wallet(wallet: &HDWallet) -> NozyResult<Vec<Spe
     use crate::key_management::{zeroize_bytes, SecureSeed};
     use zip32::AccountId;
 
+    let active_account = crate::config::load_config().active_orchard_account();
     let cached = load_wallet_notes()?;
     let unspent: Vec<&SerializableOrchardNote> = cached
         .iter()
-        .filter(|n| !n.spent && n.witness_hex_for_pool().is_some_and(|w| !w.is_empty()))
+        .filter(|n| {
+            n.account == active_account
+                && !n.spent
+                && n.witness_hex_for_pool().is_some_and(|w| !w.is_empty())
+        })
         .collect();
     if unspent.is_empty() {
         return Ok(Vec::new());
     }
 
-    let account_id = AccountId::try_from(0)
+    let account_id = AccountId::try_from(active_account)
         .map_err(|e| NozyError::KeyDerivation(format!("Invalid account ID: {:?}", e)))?;
     let mnemonic = wallet.get_mnemonic_object();
     let mut seed_bytes = mnemonic.to_seed("").to_vec();
@@ -261,7 +306,7 @@ pub fn load_spendable_notes_from_wallet(wallet: &HDWallet) -> NozyResult<Vec<Spe
         let mut spendable_note = SpendableNote {
             orchard_note,
             spending_key: orchard_sk.clone(),
-            derivation_path: "m/32'/133'/0'".to_string(),
+            derivation_path: format!("m/32'/133'/{active_account}'"),
             pool: sn.pool,
             orchard_incremental_witness_hex: None,
             orchard_witness_tip_height: None,
@@ -314,6 +359,7 @@ impl From<&OrchardNote> for SerializableOrchardNote {
             rseed_bytes: Some(note.note.rseed().as_bytes().to_vec()),
             spent_in_txid: None,
             pool: ShieldedPool::Orchard,
+            account: note.account,
         }
     }
 }
@@ -393,14 +439,55 @@ pub fn load_wallet_notes() -> NozyResult<Vec<SerializableOrchardNote>> {
         .to_vec())
 }
 
+/// Highest block recorded on the note cache, if the v2 index has one.
+#[cfg(feature = "native")]
+pub fn load_wallet_scan_cursor() -> NozyResult<Option<u32>> {
+    use crate::note_index::NoteIndex;
+    use crate::paths::get_wallet_data_dir;
+
+    let notes_path = get_wallet_data_dir().join("notes.json");
+    if !notes_path.exists() {
+        return Ok(None);
+    }
+    Ok(NoteIndex::load_from_file(&notes_path)?.scanned_through())
+}
+
 /// Persist wallet notes to `notes.json` using the v2 index format (atomic write).
+/// Keeps any existing scan cursor so an empty-cache backfill can resume.
 #[cfg(feature = "native")]
 pub fn save_wallet_notes(notes: &[SerializableOrchardNote]) -> NozyResult<()> {
     use crate::note_index::NoteIndex;
     use crate::paths::get_wallet_data_dir;
 
     let notes_path = get_wallet_data_dir().join("notes.json");
-    NoteIndex::from_notes(notes.to_vec()).save_to_file(&notes_path)
+    let cursor = if notes_path.exists() {
+        NoteIndex::load_from_file(&notes_path)
+            .ok()
+            .and_then(|index| index.scanned_through())
+    } else {
+        None
+    };
+    let mut index = NoteIndex::from_notes(notes.to_vec());
+    if let Some(height) = cursor {
+        index.set_scanned_through(height);
+    }
+    index.save_to_file(&notes_path)
+}
+
+/// Record that the note cache has been scanned through `height`.
+#[cfg(feature = "native")]
+pub fn record_wallet_scan_cursor(height: u32) -> NozyResult<()> {
+    use crate::note_index::NoteIndex;
+    use crate::paths::get_wallet_data_dir;
+
+    let notes_path = get_wallet_data_dir().join("notes.json");
+    let mut index = if notes_path.exists() {
+        NoteIndex::load_from_file(&notes_path)?
+    } else {
+        NoteIndex::new()
+    };
+    index.set_scanned_through(height);
+    index.save_to_file(&notes_path)
 }
 
 /// Sum unspent note values from an in-memory note list.
@@ -409,6 +496,30 @@ pub fn wallet_unspent_balance_zatoshis(notes: &[SerializableOrchardNote]) -> u64
     notes
         .iter()
         .filter(|note| !note.spent)
+        .map(|note| note.value)
+        .sum()
+}
+
+/// Unspent notes for one ZIP-32 Orchard account.
+#[cfg(feature = "native")]
+pub fn notes_for_account(
+    notes: &[SerializableOrchardNote],
+    account: u32,
+) -> Vec<SerializableOrchardNote> {
+    notes
+        .iter()
+        .filter(|note| note.account == account)
+        .cloned()
+        .collect()
+}
+
+/// Unspent balance for the active Personal (0) or Business (1) account.
+#[cfg(feature = "native")]
+pub fn wallet_unspent_balance_for_active_account(notes: &[SerializableOrchardNote]) -> u64 {
+    let account = crate::config::load_config().active_orchard_account();
+    notes
+        .iter()
+        .filter(|note| !note.spent && note.account == account)
         .map(|note| note.value)
         .sum()
 }
@@ -768,6 +879,9 @@ fn merge_note_scan_fields(
     if existing.memo.is_empty() && !new_note.memo.is_empty() {
         existing.memo = new_note.memo.clone();
     }
+    if existing.account == 0 && new_note.account != 0 {
+        existing.account = new_note.account;
+    }
 }
 
 /// Notes found for a spending key that is not this wallet's seed.
@@ -792,6 +906,7 @@ pub struct NoteScanner<'a> {
     note_index: Option<NoteIndex>,
     block_cache: Option<Arc<SimpleCache<Vec<ParsedTransaction>>>>,
     parallel_blocks: usize,
+    index_path: Option<std::path::PathBuf>,
 }
 
 impl<'a> NoteScanner<'a> {
@@ -802,6 +917,7 @@ impl<'a> NoteScanner<'a> {
             note_index: None,
             block_cache: None,
             parallel_blocks: 5,
+            index_path: None,
         }
     }
 
@@ -822,6 +938,7 @@ impl<'a> NoteScanner<'a> {
             note_index: Some(index),
             block_cache: None,
             parallel_blocks: 5,
+            index_path: None,
         }
     }
 
@@ -837,6 +954,7 @@ impl<'a> NoteScanner<'a> {
             note_index: Some(index),
             block_cache: None,
             parallel_blocks: 5,
+            index_path: Some(index_path.clone()),
         })
     }
 
@@ -914,27 +1032,11 @@ impl<'a> NoteScanner<'a> {
             ProgressBar::hidden()
         };
 
-        let account_id = AccountId::try_from(0)
-            .map_err(|e| NozyError::KeyDerivation(format!("Invalid account ID: {:?}", e)))?;
-        let mnemonic = self.wallet.get_mnemonic_object();
-
-        let mut seed_bytes = mnemonic.to_seed("").to_vec();
-        let secure_seed = SecureSeed::new(seed_bytes.clone());
-
-        let orchard_sk = SpendingKey::from_zip32_seed(secure_seed.as_bytes(), 133, account_id)
-            .map_err(|e| {
-                NozyError::KeyDerivation(format!("Failed to derive Orchard spending key: {:?}", e))
-            })?;
-
-        let orchard_fvk = FullViewingKey::from(&orchard_sk);
-        let orchard_ivk_external = orchard_fvk.to_ivk(orchard::keys::Scope::External);
-        let orchard_ivk_internal = orchard_fvk.to_ivk(orchard::keys::Scope::Internal);
-
-        zeroize_bytes(&mut seed_bytes);
+        let scan_accounts = derive_wallet_scan_accounts(self.wallet)?;
 
         if scan_log::scan_progress_enabled() {
             pb.println(
-                "Generated scanning keys from wallet mnemonic (Orchard only; External and Internal scopes)",
+                "Generated scanning keys for personal and business accounts (Orchard only; External and Internal scopes)",
             );
         }
 
@@ -1031,10 +1133,7 @@ impl<'a> NoteScanner<'a> {
                     if let Err(e) = self.process_block_orchard_actions(
                         &transactions,
                         height,
-                        &orchard_fvk,
-                        &orchard_ivk_external,
-                        &orchard_ivk_internal,
-                        &orchard_sk,
+                        &scan_accounts,
                         witness_tracker.as_mut(),
                         &mut note_index,
                         &mut all_notes,
@@ -1049,10 +1148,7 @@ impl<'a> NoteScanner<'a> {
                     if let Err(e) = self.process_block_ironwood_actions(
                         &transactions,
                         height,
-                        &orchard_fvk,
-                        &orchard_ivk_external,
-                        &orchard_ivk_internal,
-                        &orchard_sk,
+                        &scan_accounts,
                         ironwood_witness_tracker.as_mut(),
                         &mut note_index,
                         &mut all_notes,
@@ -1074,9 +1170,13 @@ impl<'a> NoteScanner<'a> {
             }
 
             pb.inc(1);
-            if !track_in_scan_witnesses {
+            if !track_in_scan_witnesses && (height == end_height || height % 25 == 0) {
                 let _ = crate::config::update_last_scan_height(height);
                 let _ = crate::wallet_profiles::touch_active_profile_scan_height(height);
+                note_index.set_scanned_through(height);
+                if let Some(path) = self.index_path.as_ref() {
+                    let _ = note_index.save_to_file(path);
+                }
             }
             current_height += 1;
         }
@@ -1171,6 +1271,13 @@ impl<'a> NoteScanner<'a> {
         let orchard_fvk = FullViewingKey::from(spending_key);
         let orchard_ivk_external = orchard_fvk.to_ivk(orchard::keys::Scope::External);
         let orchard_ivk_internal = orchard_fvk.to_ivk(orchard::keys::Scope::Internal);
+        let scan_accounts = [ScanAccountKeys {
+            account: 0,
+            fvk: orchard_fvk,
+            ivk_external: orchard_ivk_external,
+            ivk_internal: orchard_ivk_internal,
+            sk: spending_key.clone(),
+        }];
         let pb = ProgressBar::hidden();
         let mut note_index = NoteIndex::new();
         let mut all_notes = Vec::new();
@@ -1247,10 +1354,7 @@ impl<'a> NoteScanner<'a> {
             self.process_block_orchard_actions(
                 &transactions,
                 height,
-                &orchard_fvk,
-                &orchard_ivk_external,
-                &orchard_ivk_internal,
-                spending_key,
+                &scan_accounts,
                 witness_tracker.as_mut(),
                 &mut note_index,
                 &mut all_notes,
@@ -1264,10 +1368,7 @@ impl<'a> NoteScanner<'a> {
             self.process_block_ironwood_actions(
                 &transactions,
                 height,
-                &orchard_fvk,
-                &orchard_ivk_external,
-                &orchard_ivk_internal,
-                spending_key,
+                &scan_accounts,
                 ironwood_witness_tracker.as_mut(),
                 &mut note_index,
                 &mut all_notes,
@@ -1328,10 +1429,7 @@ impl<'a> NoteScanner<'a> {
         &self,
         transactions: &[ParsedTransaction],
         block_height: u32,
-        orchard_fvk: &FullViewingKey,
-        orchard_ivk_external: &IncomingViewingKey,
-        orchard_ivk_internal: &IncomingViewingKey,
-        orchard_sk: &SpendingKey,
+        accounts: &[ScanAccountKeys],
         mut witness_tracker: Option<&mut OrchardWitnessTracker>,
         note_index: &mut NoteIndex,
         all_notes: &mut Vec<OrchardNote>,
@@ -1344,10 +1442,7 @@ impl<'a> NoteScanner<'a> {
                 &tx.orchard_actions,
                 ShieldedPool::Orchard,
                 block_height,
-                orchard_fvk,
-                orchard_ivk_external,
-                orchard_ivk_internal,
-                Some(orchard_sk),
+                accounts,
                 witness_tracker.as_mut().map(|tr| &mut **tr),
                 note_index,
                 all_notes,
@@ -1362,10 +1457,7 @@ impl<'a> NoteScanner<'a> {
         &self,
         transactions: &[ParsedTransaction],
         block_height: u32,
-        orchard_fvk: &FullViewingKey,
-        orchard_ivk_external: &IncomingViewingKey,
-        orchard_ivk_internal: &IncomingViewingKey,
-        orchard_sk: &SpendingKey,
+        accounts: &[ScanAccountKeys],
         mut witness_tracker: Option<&mut IronwoodWitnessTracker>,
         note_index: &mut NoteIndex,
         all_notes: &mut Vec<OrchardNote>,
@@ -1378,10 +1470,7 @@ impl<'a> NoteScanner<'a> {
                 &tx.ironwood_actions,
                 ShieldedPool::Ironwood,
                 block_height,
-                orchard_fvk,
-                orchard_ivk_external,
-                orchard_ivk_internal,
-                Some(orchard_sk),
+                accounts,
                 witness_tracker.as_mut().map(|tr| &mut **tr),
                 note_index,
                 all_notes,
@@ -1399,10 +1488,7 @@ impl<'a> NoteScanner<'a> {
         actions: &[OrchardActionData],
         pool: ShieldedPool,
         block_height: u32,
-        orchard_fvk: &FullViewingKey,
-        orchard_ivk_external: &IncomingViewingKey,
-        orchard_ivk_internal: &IncomingViewingKey,
-        orchard_sk: Option<&SpendingKey>,
+        accounts: &[ScanAccountKeys],
         mut witness_tracker: Option<&mut T>,
         note_index: &mut NoteIndex,
         all_notes: &mut Vec<OrchardNote>,
@@ -1411,10 +1497,13 @@ impl<'a> NoteScanner<'a> {
     ) -> NozyResult<()> {
         for (action_idx, action) in actions.iter().enumerate() {
             if action.nullifier.len() == 32 {
-                if note_index.mark_note_spent_on_chain(&action.nullifier, orchard_fvk, Some(txid)) {
-                    spendable_notes.retain(|sn| {
-                        sn.orchard_note.nullifier.to_bytes().as_slice() != action.nullifier
-                    });
+                for keys in accounts {
+                    if note_index.mark_note_spent_on_chain(&action.nullifier, &keys.fvk, Some(txid))
+                    {
+                        spendable_notes.retain(|sn| {
+                            sn.orchard_note.nullifier.to_bytes().as_slice() != action.nullifier
+                        });
+                    }
                 }
             }
 
@@ -1423,33 +1512,42 @@ impl<'a> NoteScanner<'a> {
                 tr.append_cmx(cmx_node)?;
             }
 
-            let chosen = match self.decrypt_shielded_action(
-                action,
-                pool,
-                orchard_fvk,
-                orchard_ivk_external,
-                block_height,
-                txid,
-                orchard::keys::Scope::External,
-            ) {
-                Ok(Some(n)) => Some((n, orchard::keys::Scope::External)),
-                Ok(None) => match self.decrypt_shielded_action(
+            let mut chosen: Option<(OrchardNote, orchard::keys::Scope, &ScanAccountKeys)> = None;
+            for keys in accounts {
+                let found = match self.decrypt_shielded_action(
                     action,
                     pool,
-                    orchard_fvk,
-                    orchard_ivk_internal,
+                    &keys.fvk,
+                    &keys.ivk_external,
                     block_height,
                     txid,
-                    orchard::keys::Scope::Internal,
+                    orchard::keys::Scope::External,
+                    keys.account,
                 ) {
-                    Ok(Some(n)) => Some((n, orchard::keys::Scope::Internal)),
-                    Ok(None) => None,
+                    Ok(Some(n)) => Some((n, orchard::keys::Scope::External)),
+                    Ok(None) => match self.decrypt_shielded_action(
+                        action,
+                        pool,
+                        &keys.fvk,
+                        &keys.ivk_internal,
+                        block_height,
+                        txid,
+                        orchard::keys::Scope::Internal,
+                        keys.account,
+                    ) {
+                        Ok(Some(n)) => Some((n, orchard::keys::Scope::Internal)),
+                        Ok(None) => None,
+                        Err(e) => return Err(e),
+                    },
                     Err(e) => return Err(e),
-                },
-                Err(e) => return Err(e),
-            };
+                };
+                if let Some((note, scope)) = found {
+                    chosen = Some((note, scope, keys));
+                    break;
+                }
+            }
 
-            if let Some((orchard_note, scope)) = chosen {
+            if let Some((orchard_note, scope, keys)) = chosen {
                 if let Some(tr) = witness_tracker.as_mut() {
                     tr.register_discovered_note(orchard_note.nullifier.to_bytes())?;
                 }
@@ -1481,11 +1579,11 @@ impl<'a> NoteScanner<'a> {
 
                 all_notes.push(orchard_note.clone());
 
-                if let Some(orchard_sk) = orchard_sk {
+                {
                     let mut spendable = SpendableNote {
                         orchard_note,
-                        spending_key: orchard_sk.clone(),
-                        derivation_path: format!("m/32'/133'/0'/0/{}", action_idx),
+                        spending_key: keys.sk.clone(),
+                        derivation_path: format!("m/32'/133'/{}'/0/{}", keys.account, action_idx),
                         pool,
                         orchard_incremental_witness_hex: None,
                         orchard_witness_tip_height: None,
@@ -1518,6 +1616,7 @@ impl<'a> NoteScanner<'a> {
         block_height: u32,
         txid: &str,
         scope: orchard::keys::Scope,
+        account: u32,
     ) -> NozyResult<Option<OrchardNote>> {
         use orchard::{
             keys::PreparedIncomingViewingKey,
@@ -1583,6 +1682,7 @@ impl<'a> NoteScanner<'a> {
                 spent: false,
                 memo,
                 note,
+                account,
             }));
         }
 
@@ -1614,6 +1714,7 @@ impl<'a> NoteScanner<'a> {
                     txid: txid.to_string(),
                     spent: false,
                     memo: Vec::new(),
+                    account,
                 };
 
                 Ok(Some(orchard_note))

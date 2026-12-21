@@ -513,6 +513,7 @@ impl HDWallet {
                     txid: txid.to_string(),
                     spent: false,
                     memo,
+                    account: 0,
                 };
                 Ok(Some(orchard_note))
             }

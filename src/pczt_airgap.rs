@@ -17,6 +17,7 @@ use pczt::Pczt;
 use zcash_address::unified::{Container, Encoding};
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_protocol::consensus::{MainNetwork, NetworkType, TestNetwork};
+use zeroize::Zeroize;
 
 pub const UR_TYPE_ZCASH_PCZT: &str = "zcash-pczt";
 pub const DEFAULT_UR_FRAGMENT_SIZE: usize = 200;
@@ -64,15 +65,25 @@ pub fn redact_pczt_for_signer(pczt: Pczt) -> Pczt {
 }
 
 /// Export the wallet's UFVK (ZIP-316) for watch-only pairing.
+/// Account 0 is the personal account used by Keystone and the signer.
 pub fn export_ufvk_from_wallet(wallet: &HDWallet, network: NetworkType) -> NozyResult<String> {
+    export_ufvk_for_account(wallet, network, 0)
+}
+
+/// Export a viewing key for one Orchard account. Business checkout uses account 1.
+pub fn export_ufvk_for_account(
+    wallet: &HDWallet,
+    network: NetworkType,
+    account: u32,
+) -> NozyResult<String> {
     use zcash_keys::keys::UnifiedSpendingKey;
     use zip32::AccountId;
 
-    let seed_bytes = wallet.get_mnemonic_object().to_seed("").to_vec();
-    let account = AccountId::try_from(0)
+    let mut seed_bytes = wallet.get_mnemonic_object().to_seed("").to_vec();
+    let account = AccountId::try_from(account)
         .map_err(|e| NozyError::KeyDerivation(format!("Invalid account ID: {e:?}")))?;
 
-    match network {
+    let exported = match network {
         NetworkType::Main => {
             let usk =
                 UnifiedSpendingKey::from_seed(&MainNetwork, &seed_bytes, account).map_err(|e| {
@@ -91,7 +102,9 @@ pub fn export_ufvk_from_wallet(wallet: &HDWallet, network: NetworkType) -> NozyR
                 })?;
             Ok(usk.to_unified_full_viewing_key().encode(&TestNetwork))
         }
-    }
+    };
+    seed_bytes.zeroize();
+    exported
 }
 
 /// Validate a UFVK imported for watch-only pairing.
@@ -473,5 +486,17 @@ mod tests {
         let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
         let err = mainnet_signer_identity(phrase).unwrap_err();
         assert!(err.to_string().contains("24-word"));
+    }
+
+    #[test]
+    fn business_viewing_key_differs_from_personal() {
+        let wallet = HDWallet::from_mnemonic(
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        )
+        .expect("wallet");
+        let personal = export_ufvk_for_account(&wallet, NetworkType::Main, 0).expect("account 0");
+        let business = export_ufvk_for_account(&wallet, NetworkType::Main, 1).expect("account 1");
+        assert_ne!(personal, business);
+        assert!(business.starts_with("uview1"), "{business}");
     }
 }

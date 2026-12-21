@@ -779,6 +779,7 @@ mod tests {
             rseed_bytes: None,
             spent_in_txid: spent_in.map(|s| s.to_string()),
             pool: crate::shielded_pool::ShieldedPool::Orchard,
+            account: 0,
         }
     }
 

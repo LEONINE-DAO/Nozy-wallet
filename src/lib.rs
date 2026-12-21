@@ -248,7 +248,8 @@ pub use ironwood_tx::{
 #[cfg(feature = "native")]
 pub use keystone::{
     build_keystone_send_pczt, clear_pending_send, decode_pczt_ur_frames, encode_pczt_ur_frames,
-    export_ufvk_from_wallet, extract_signed_tx_from_pczt_bytes, load_pending_send,
+    export_ufvk_for_account, export_ufvk_from_wallet, extract_signed_tx_from_pczt_bytes,
+    load_pending_send,
     orchard_spending_key_from_wallet, prepared_send_from_build, redact_pczt_for_signer,
     save_pending_send, sign_pczt_orchard_spends, unwrap_pczt_cbor, validate_ufvk, wrap_pczt_cbor,
     KeystoneExtractedTx, KeystonePcztBuild, KeystonePreparedSend, KeystoneWalletConfig,
