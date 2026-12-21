@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import logoMarkUrl from "../assets/logo-mark-clean.png";
 import {
-  IRONWOOD_CIPHERSCAN,
+  IRONWOOD_ZECBLOCK,
   IRONWOOD_ZODL,
   PATHS,
   REPO_RELEASES,
@@ -273,12 +273,12 @@ const Ironwood = () => {
               </a>{" "}
               /{" "}
               <a
-                href={IRONWOOD_CIPHERSCAN}
+                href={IRONWOOD_ZECBLOCK}
                 className="text-primary underline-offset-2 hover:underline"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                CipherScan
+                ZecBlock
               </a>
               .
             </p>
@@ -439,12 +439,12 @@ nozy ironwood broadcast  # local Zebrad / Tor / Nym`}
               ZODL
             </a>
             <a
-              href={IRONWOOD_CIPHERSCAN}
+              href={IRONWOOD_ZECBLOCK}
               className="hover:text-primary"
               target="_blank"
               rel="noopener noreferrer"
             >
-              CipherScan
+              ZecBlock
             </a>
             <Link to="/mobile" className="hover:text-primary">
               Mobile

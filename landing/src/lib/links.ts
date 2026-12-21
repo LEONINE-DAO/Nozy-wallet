@@ -12,7 +12,7 @@ export const EXTENSION_RELEASE =
   `${REPO}/releases/tag/extension-v0.1.26`;
 
 export const IRONWOOD_ZODL = "https://ironwood.zodl.com/";
-export const IRONWOOD_CIPHERSCAN = "https://cipherscan.app/ironwood";
+export const IRONWOOD_ZECBLOCK = "https://zecblock.com/ironwood";
 export const ZIP_318 = "https://zips.z.cash/zip-0318";
 export const ZIP_258 = "https://zips.z.cash/zip-0258";
 export const IRONWOOD_SHIELDED_LABS = "https://shieldedlabs.net/ironwood/";
