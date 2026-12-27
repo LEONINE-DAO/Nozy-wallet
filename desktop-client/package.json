@@ -55,7 +55,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^5.2.2",
     "vite": "^6.4.6",
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.1"
   },
   "optionalDependencies": {
     "@emnapi/core": "1.11.3",
