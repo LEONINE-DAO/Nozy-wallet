@@ -26,7 +26,9 @@ Enter the 24-word mnemonic and the wallet password if one was set.
 
 ```bash
 nozy receive
-nozy addresses --count 5
+nozy receive --new
+nozy addresses
+nozy history --address <shielded_address>
 ```
 
 Transparent `t1` addresses are rejected in user-facing send and receive flows. Use unified `u1` receivers.

@@ -38,7 +38,10 @@ Local transaction history (sent and detected receives where indexed).
 
 ```bash
 nozy history
+nozy history --address <shielded_address>
 ```
+
+`nozy history` lists sent transactions. `nozy history --address` lists received deposits paid to one diversified address, including payments that omitted a memo.
 
 ## `nozy check-confirmations`
 

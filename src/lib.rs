@@ -42,6 +42,8 @@ pub mod config;
 #[cfg(feature = "native")]
 pub mod crosslink;
 #[cfg(feature = "native")]
+pub mod deposit_addresses;
+#[cfg(feature = "native")]
 pub mod gift_cards;
 #[cfg(feature = "native")]
 pub mod grpc_client;

@@ -16,7 +16,9 @@ use orchard::{
     keys::{DiversifierIndex, FullViewingKey, Scope, SpendingKey},
     Address as OrchardAddress,
 };
-use zcash_address::unified::{Address as UnifiedAddress, Encoding, Receiver, Revision, Uitem};
+use zcash_address::unified::{
+    Address as UnifiedAddress, Container, Encoding, Receiver, Revision, Uitem,
+};
 use zcash_protocol::consensus::{NetworkConstants, NetworkType};
 use zip32::AccountId;
 
@@ -171,7 +173,7 @@ impl HDWallet {
         let orchard_address: OrchardAddress =
             orchard_fvk.address_at(diversifier_index, Scope::External);
 
-        self.create_unified_address(orchard_address, network)
+        unified_address_from_orchard_raw(orchard_address.to_raw_address_bytes(), network)
     }
 
     /// BIP44 transparent P2PKH address, `m/44'/<coin_type>'/0'/0/0`.
@@ -211,27 +213,12 @@ impl HDWallet {
             let diversifier_index = DiversifierIndex::from(start_index + i);
             let orchard_address: OrchardAddress =
                 orchard_fvk.address_at(diversifier_index, Scope::External);
-            let unified_address = self.create_unified_address(orchard_address, network)?;
+            let unified_address =
+                unified_address_from_orchard_raw(orchard_address.to_raw_address_bytes(), network)?;
             addresses.push(unified_address);
         }
 
         Ok(addresses)
-    }
-
-    fn create_unified_address(
-        &self,
-        orchard_address: OrchardAddress,
-        network: NetworkType,
-    ) -> NozyResult<String> {
-        // ZIP 219: new addresses omit the Sapling receiver. ZIP 316 revision 2
-        // encodes that Orchard-only address as `zu` / `zutest` / `zuregtest`.
-        // Existing `u1` / `utest1` addresses still decode and can be paid.
-        let orchard_raw = orchard_address.to_raw_address_bytes();
-        let items = vec![Uitem::Data(Receiver::Orchard(orchard_raw))];
-        let ua = UnifiedAddress::try_from_items(Revision::R2, items).map_err(|e| {
-            NozyError::InvalidOperation(format!("Failed to create Unified Address: {:?}", e))
-        })?;
-        Ok(ua.encode(&crate::address_network::to_address_network(network)))
     }
 
     pub fn get_master_key(&self, password: &str) -> NozyResult<XPrv> {
@@ -644,6 +631,42 @@ impl HDWallet {
     }
 }
 
+/// ZIP 219: new addresses omit the Sapling receiver. ZIP 316 revision 2
+/// encodes that Orchard-only address as `zu` / `zutest` / `zuregtest`.
+/// Existing `u1` / `utest1` addresses still decode and can be paid.
+pub fn unified_address_from_orchard_raw(
+    orchard_raw: [u8; 43],
+    network: NetworkType,
+) -> NozyResult<String> {
+    let items = vec![Uitem::Data(Receiver::Orchard(orchard_raw))];
+    let ua = UnifiedAddress::try_from_items(Revision::R2, items).map_err(|e| {
+        NozyError::InvalidOperation(format!("Failed to create Unified Address: {:?}", e))
+    })?;
+    Ok(ua.encode(&crate::address_network::to_address_network(network)))
+}
+
+/// Orchard receiver bytes from a unified address (`zu` / `u1` and testnet forms).
+pub fn orchard_raw_from_unified_address(address: &str) -> Option<[u8; 43]> {
+    let (_net, _, ua) = UnifiedAddress::decode(address.trim()).ok()?;
+    for receiver in ua.items() {
+        if let Receiver::Orchard(raw) = receiver {
+            return Some(raw);
+        }
+    }
+    None
+}
+
+/// True when two unified-address strings pay the same Orchard receiver.
+pub fn unified_addresses_share_orchard_receiver(left: &str, right: &str) -> bool {
+    match (
+        orchard_raw_from_unified_address(left),
+        orchard_raw_from_unified_address(right),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => left.trim() == right.trim(),
+    }
+}
+
 #[cfg(feature = "native")]
 fn p2pkh_from_pubkey(pubkey: &[u8], network: NetworkType) -> String {
     use ripemd::Ripemd160;
@@ -728,6 +751,26 @@ mod tests {
         assert_ne!(first, second);
         assert!(first.starts_with("zu1"), "{first}");
         assert!(second.starts_with("zu1"), "{second}");
+    }
+
+    #[test]
+    fn diversified_addresses_on_one_account_differ_and_round_trip() {
+        let wallet = HDWallet::from_mnemonic(
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        )
+        .expect("test mnemonic");
+        let first = wallet
+            .generate_orchard_address(0, 0, NetworkType::Main)
+            .expect("index 0");
+        let second = wallet
+            .generate_orchard_address(0, 1, NetworkType::Main)
+            .expect("index 1");
+        assert_ne!(first, second);
+        let raw = orchard_raw_from_unified_address(&second).expect("orchard receiver");
+        let encoded = unified_address_from_orchard_raw(raw, NetworkType::Main).expect("encode");
+        assert_eq!(encoded, second);
+        assert!(unified_addresses_share_orchard_receiver(&second, &encoded));
+        assert!(!unified_addresses_share_orchard_receiver(&first, &second));
     }
 
     #[test]
