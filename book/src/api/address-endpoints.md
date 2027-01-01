@@ -39,7 +39,7 @@ Response:
 }
 ```
 
-Personal account 0 starts rotated diversifiers at 1. Business account 1 starts at 2_000_000 so invoice and gift-card diversifiers stay separate.
+Personal account 0 starts rotated diversifiers at 1. Business account 1 starts at 10_000_000 so invoice and gift-card diversifiers stay separate.
 
 CLI: `nozy receive --new`.
 

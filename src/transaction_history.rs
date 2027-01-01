@@ -358,6 +358,72 @@ pub fn collect_wallet_transaction_views_with_wallet(
     collect_wallet_transaction_views_inner(current_height, Some(wallet))
 }
 
+/// Notes whose Orchard receiver matches `receiver`.
+pub fn notes_paid_to_receiver<'a>(
+    notes: &'a [crate::notes::SerializableOrchardNote],
+    receiver: &[u8; 43],
+) -> Vec<&'a crate::notes::SerializableOrchardNote> {
+    notes
+        .iter()
+        .filter(|note| note.address_bytes.as_slice() == receiver.as_slice())
+        .collect()
+}
+
+/// Received deposits paid to one diversified unified address.
+///
+/// Amounts include only notes whose Orchard receiver matches `address`. A
+/// transaction that paid two deposit addresses is not credited in full to either.
+pub fn collect_received_views_for_deposit_address(
+    current_height: u32,
+    address: &str,
+) -> NozyResult<Vec<TransactionView>> {
+    let receiver = crate::deposit_addresses::orchard_receiver_for_deposit_query(address)?;
+    #[cfg(feature = "native")]
+    {
+        use crate::notes::load_wallet_notes;
+        use std::collections::HashMap;
+
+        let wallet_notes = load_wallet_notes().unwrap_or_default();
+        let mut by_txid: HashMap<String, Vec<NoteForHistory>> = HashMap::new();
+        for sn in notes_paid_to_receiver(&wallet_notes, &receiver) {
+            let Some(orchard_note) = sn.to_wallet_orchard_note() else {
+                continue;
+            };
+            by_txid
+                .entry(sn.txid.clone())
+                .or_default()
+                .push(NoteForHistory {
+                    id: hex::encode(&sn.nullifier_bytes),
+                    note: orchard_note,
+                    created_at: DateTime::UNIX_EPOCH,
+                });
+        }
+
+        let mut views = Vec::new();
+        for notes in by_txid.into_values() {
+            let note_refs: Vec<&NoteForHistory> = notes.iter().collect();
+            if let Some(view) = TransactionView::from_received_notes_on_network(
+                &note_refs,
+                current_height,
+                history_network(),
+            ) {
+                views.push(view);
+            }
+        }
+        views.sort_by(|a, b| {
+            let a_key = (a.block_height.unwrap_or(0), a.created_at, a.txid.clone());
+            let b_key = (b.block_height.unwrap_or(0), b.created_at, b.txid.clone());
+            b_key.cmp(&a_key)
+        });
+        Ok(views)
+    }
+    #[cfg(not(feature = "native"))]
+    {
+        let _ = (current_height, receiver);
+        Ok(Vec::new())
+    }
+}
+
 fn collect_wallet_transaction_views_inner(
     current_height: u32,
     wallet: Option<&crate::hd_wallet::HDWallet>,
@@ -806,6 +872,20 @@ mod tests {
         assert_eq!(json["memo"], "checkout-1001");
         assert_eq!(json["created_at"], block_time.to_rfc3339());
         assert_eq!(json["amount_zatoshis"], 100_000);
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn deposit_history_counts_only_notes_paid_to_that_receiver() {
+        let mut first = sample_note("shared", 40_000, 10, None, 1, None);
+        first.address_bytes = vec![1; 43];
+        let mut second = sample_note("shared", 70_000, 10, None, 2, None);
+        second.address_bytes = vec![2; 43];
+        let receiver = [1u8; 43];
+        let notes = [first, second];
+        let matched = notes_paid_to_receiver(&notes, &receiver);
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].value, 40_000);
     }
 
     #[cfg(feature = "native")]

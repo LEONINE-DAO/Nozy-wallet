@@ -19,7 +19,11 @@ use zcash_protocol::consensus::NetworkType;
 /// Personal deposit diversifiers start at 1 so index 0 stays the default receive address.
 const PERSONAL_DIVERSIFIER_START: u32 = 1;
 /// Business invoices use account 1 from diversifier 1; gift cards start at 1_000_000.
-const BUSINESS_DIVERSIFIER_START: u32 = 2_000_000;
+/// Deposit diversifiers start well above that range so a long-running shop cannot collide.
+const BUSINESS_DIVERSIFIER_START: u32 = 10_000_000;
+const MAX_ISSUED_PER_ACCOUNT: usize = 100_000;
+const MAX_LABEL_CHARS: usize = 128;
+const MAX_DIVERSIFIER_SCAN: u32 = 10_000;
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -71,8 +75,16 @@ impl DepositAddressStore {
         let json = serde_json::to_string_pretty(self).map_err(|e| {
             NozyError::Storage(format!("Failed to serialize deposit addresses: {e}"))
         })?;
-        fs::write(&path, json)
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json)
             .map_err(|e| NozyError::Storage(format!("Failed to write deposit addresses: {e}")))?;
+        if path.exists() {
+            fs::remove_file(&path).map_err(|e| {
+                NozyError::Storage(format!("Failed to replace deposit addresses: {e}"))
+            })?;
+        }
+        fs::rename(&tmp, &path)
+            .map_err(|e| NozyError::Storage(format!("Failed to persist deposit addresses: {e}")))?;
         Ok(())
     }
 
@@ -116,14 +128,45 @@ fn network_from_config() -> NetworkType {
     }
 }
 
-fn normalize_label(label: Option<String>) -> Option<String> {
-    label.and_then(|value| {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
+fn normalize_label(label: Option<String>) -> NozyResult<Option<String>> {
+    let Some(value) = label else {
+        return Ok(None);
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_LABEL_CHARS {
+        return Err(NozyError::InvalidInput(format!(
+            "Deposit address label must be at most {MAX_LABEL_CHARS} characters"
+        )));
+    }
+    if trimmed.chars().any(|ch| ch.is_control()) {
+        return Err(NozyError::InvalidInput(
+            "Deposit address label cannot contain control characters".into(),
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// Orchard receiver bytes for a shielded unified address. Transparent addresses are rejected.
+pub fn orchard_receiver_for_deposit_query(address: &str) -> NozyResult<[u8; 43]> {
+    let trimmed = address.trim();
+    if trimmed.is_empty() {
+        return Err(NozyError::InvalidInput(
+            "Deposit history needs a shielded unified address".into(),
+        ));
+    }
+    if trimmed.starts_with('t') {
+        return Err(NozyError::InvalidInput(
+            "Transparent addresses are not supported. Use the shielded unified address issued for this deposit."
+                .into(),
+        ));
+    }
+    crate::hd_wallet::orchard_raw_from_unified_address(trimmed).ok_or_else(|| {
+        NozyError::InvalidInput(
+            "Deposit history needs a unified address with an Orchard receiver".into(),
+        )
     })
 }
 
@@ -188,19 +231,51 @@ pub fn issue_next_deposit_address(
         .lock()
         .map_err(|_| NozyError::Storage("Deposit address store lock poisoned".into()))?;
     let mut store = DepositAddressStore::load()?;
-    let diversifier_index = store.next_diversifier(account);
-    let address = wallet.generate_orchard_address(account, diversifier_index, network)?;
-    let issued = record_address(
-        &mut store,
-        IssuedDepositAddress {
-            address,
-            account,
-            diversifier_index,
-            created_at: Utc::now().to_rfc3339(),
-            label: normalize_label(label),
-        },
-    );
-    store.set_next_diversifier(account, diversifier_index.saturating_add(1));
+    let issued_for_account = store
+        .addresses
+        .iter()
+        .filter(|entry| entry.account == account)
+        .count();
+    if issued_for_account >= MAX_ISSUED_PER_ACCOUNT {
+        return Err(NozyError::InvalidOperation(format!(
+            "This account already has {MAX_ISSUED_PER_ACCOUNT} deposit addresses"
+        )));
+    }
+    let label = normalize_label(label)?;
+    let mut diversifier_index = store.next_diversifier(account);
+    let mut issued = None;
+    for _ in 0..MAX_DIVERSIFIER_SCAN {
+        if diversifier_index == 0 {
+            diversifier_index = diversifier_start(account);
+        }
+        let address = wallet.generate_orchard_address(account, diversifier_index, network)?;
+        let taken = store.addresses.iter().any(|entry| {
+            entry.account == account
+                && (entry.diversifier_index == diversifier_index
+                    || unified_addresses_share_orchard_receiver(&entry.address, &address))
+        });
+        if taken {
+            diversifier_index = diversifier_index.saturating_add(1);
+            continue;
+        }
+        issued = Some(record_address(
+            &mut store,
+            IssuedDepositAddress {
+                address,
+                account,
+                diversifier_index,
+                created_at: Utc::now().to_rfc3339(),
+                label: label.clone(),
+            },
+        ));
+        store.set_next_diversifier(account, diversifier_index.saturating_add(1));
+        break;
+    }
+    let issued = issued.ok_or_else(|| {
+        NozyError::InvalidOperation(
+            "Could not allocate a fresh deposit diversifier for this account".into(),
+        )
+    })?;
     store.save()?;
     Ok(issued)
 }
@@ -322,5 +397,31 @@ mod tests {
                 issue_next_deposit_address(&wallet, 1, NetworkType::Main, None).expect("business");
             assert_eq!(issued.diversifier_index, BUSINESS_DIVERSIFIER_START);
         });
+    }
+
+    #[test]
+    fn deposit_query_rejects_transparent_and_accepts_issued_ua() {
+        let dir = temp_dir("query");
+        let _ = std::fs::create_dir_all(&dir);
+        with_wallet_data_dir(&dir, || {
+            let wallet = HDWallet::from_mnemonic(TEST_MNEMONIC).expect("wallet");
+            let issued =
+                issue_next_deposit_address(&wallet, 0, NetworkType::Main, None).expect("issue");
+            assert!(orchard_receiver_for_deposit_query(&issued.address).is_ok());
+            assert!(orchard_receiver_for_deposit_query("t1example").is_err());
+            assert!(orchard_receiver_for_deposit_query("").is_err());
+        });
+    }
+
+    #[test]
+    fn labels_are_trimmed_and_bounded() {
+        assert_eq!(
+            normalize_label(Some("  gleyo-1  ".into()))
+                .unwrap()
+                .as_deref(),
+            Some("gleyo-1")
+        );
+        assert!(normalize_label(Some("x".repeat(MAX_LABEL_CHARS + 1))).is_err());
+        assert!(normalize_label(Some("bad\nlabel".into())).is_err());
     }
 }

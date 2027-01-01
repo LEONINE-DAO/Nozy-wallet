@@ -3003,19 +3003,20 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
             use nozy::transaction_history::SentTransactionStorage;
 
             if let Some(address) = address {
+                if let Err(e) =
+                    nozy::deposit_addresses::orchard_receiver_for_deposit_query(&address)
+                {
+                    println!("❌ {e}");
+                    return Ok(());
+                }
                 let config = load_config();
                 let zebra_client = ZebraClient::from_config(&config);
                 let current_height = zebra_client.get_block_count().await.unwrap_or(0);
-                match nozy::transaction_history::collect_wallet_transaction_views(current_height) {
-                    Ok(views) => {
-                        let deposits: Vec<_> = views
-                            .into_iter()
-                            .filter(|view| {
-                                nozy::deposit_addresses::history_view_matches_deposit_address(
-                                    view, &address,
-                                )
-                            })
-                            .collect();
+                match nozy::transaction_history::collect_received_views_for_deposit_address(
+                    current_height,
+                    &address,
+                ) {
+                    Ok(deposits) => {
                         if deposits.is_empty() {
                             println!("No deposits found for that address.");
                             println!("Sync first with `nozy sync` if a payment just arrived.");

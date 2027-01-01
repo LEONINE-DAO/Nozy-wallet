@@ -1283,12 +1283,32 @@ pub async fn get_transaction_history(
     let wallet = backfill_history_memos(&zebra_client).await;
     let current_height = zebra_client.get_block_count().await.unwrap_or(0);
 
-    let views = match wallet.as_ref() {
-        Some(wallet) => nozy::transaction_history::collect_wallet_transaction_views_with_wallet(
+    if let Some(address) = params.address.as_deref() {
+        if let Err(e) = nozy::deposit_addresses::orchard_receiver_for_deposit_query(address) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                ResponseJson(serde_json::json!({
+                    "error": e.to_string()
+                })),
+            ));
+        }
+    }
+
+    let views = if let Some(address) = params.address.as_deref() {
+        nozy::transaction_history::collect_received_views_for_deposit_address(
             current_height,
-            wallet,
-        ),
-        None => collect_wallet_transaction_views(current_height),
+            address,
+        )
+    } else {
+        match wallet.as_ref() {
+            Some(wallet) => {
+                nozy::transaction_history::collect_wallet_transaction_views_with_wallet(
+                    current_height,
+                    wallet,
+                )
+            }
+            None => collect_wallet_transaction_views(current_height),
+        }
     }
     .map_err(|e| {
         (
