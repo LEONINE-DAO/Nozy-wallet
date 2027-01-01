@@ -18,10 +18,25 @@ nozy restore
 
 ## `nozy receive`
 
-Generate a shielded Orchard unified address.
+Show the default shielded Orchard unified address (diversifier 0).
 
 ```bash
 nozy receive
+```
+
+Issue the next diversified address on the same seed:
+
+```bash
+nozy receive --new
+nozy receive --new --label gleyo-user-42
+```
+
+## `nozy addresses`
+
+List diversified deposit addresses issued by this wallet.
+
+```bash
+nozy addresses
 ```
 
 ## `nozy info`

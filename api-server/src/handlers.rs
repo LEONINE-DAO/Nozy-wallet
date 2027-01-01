@@ -227,6 +227,32 @@ pub struct GenerateAddressRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct NewDepositAddressRequest {
+    pub password: Option<String>,
+    /// Orchard account override. When omitted, uses active Personal/Business role (0/1).
+    #[serde(default)]
+    pub account: Option<u32>,
+    /// Optional local label, for example a Gleyo user id. Not written on-chain.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListDepositAddressQuery {
+    #[serde(default)]
+    pub account: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NewDepositAddressResponse {
+    pub address: String,
+    pub account: u32,
+    pub diversifier_index: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SyncRequest {
     pub start_height: Option<u32>,
     pub end_height: Option<u32>,
@@ -531,7 +557,74 @@ pub async fn generate_address(
             )
         })?;
 
+    let _ = nozy::deposit_addresses::ensure_default_deposit_address(&wallet, account, network);
+
     Ok(ResponseJson(AddressResponse { address }))
+}
+
+pub async fn new_deposit_address(
+    Json(payload): Json<NewDepositAddressRequest>,
+) -> Result<ResponseJson<NewDepositAddressResponse>, (StatusCode, ResponseJson<serde_json::Value>)>
+{
+    let (wallet, _storage) = load_wallet_with_password(payload.password)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::UNAUTHORIZED,
+                ResponseJson(serde_json::json!({
+                    "error": e
+                })),
+            )
+        })?;
+
+    let config = nozy::load_config();
+    let network = if config.network == "testnet" {
+        zcash_protocol::consensus::NetworkType::Test
+    } else {
+        zcash_protocol::consensus::NetworkType::Main
+    };
+    let account = payload
+        .account
+        .unwrap_or_else(|| config.active_orchard_account());
+    let issued = nozy::deposit_addresses::issue_next_deposit_address(
+        &wallet,
+        account,
+        network,
+        payload.label,
+    )
+    .map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ResponseJson(serde_json::json!({
+                "error": format!("Failed to issue deposit address: {}", e)
+            })),
+        )
+    })?;
+
+    Ok(ResponseJson(NewDepositAddressResponse {
+        address: issued.address,
+        account: issued.account,
+        diversifier_index: issued.diversifier_index,
+        label: issued.label,
+    }))
+}
+
+pub async fn list_deposit_addresses(
+    Query(query): Query<ListDepositAddressQuery>,
+) -> Result<ResponseJson<serde_json::Value>, (StatusCode, ResponseJson<serde_json::Value>)> {
+    let addresses =
+        nozy::deposit_addresses::list_deposit_addresses(query.account).map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ResponseJson(serde_json::json!({
+                    "error": format!("Failed to list deposit addresses: {}", e)
+                })),
+            )
+        })?;
+    Ok(ResponseJson(serde_json::json!({
+        "addresses": addresses,
+        "total": addresses.len(),
+    })))
 }
 
 pub async fn get_balance(
@@ -1172,6 +1265,8 @@ pub struct TransactionQueryParams {
     pub min_amount: Option<f64>,
     pub max_amount: Option<f64>,
     pub recipient: Option<String>,
+    /// When set, return received deposits paid to this diversified shielded address.
+    pub address: Option<String>,
 }
 
 pub async fn get_transaction_history(
@@ -1188,12 +1283,32 @@ pub async fn get_transaction_history(
     let wallet = backfill_history_memos(&zebra_client).await;
     let current_height = zebra_client.get_block_count().await.unwrap_or(0);
 
-    let views = match wallet.as_ref() {
-        Some(wallet) => nozy::transaction_history::collect_wallet_transaction_views_with_wallet(
+    if let Some(address) = params.address.as_deref() {
+        if let Err(e) = nozy::deposit_addresses::orchard_receiver_for_deposit_query(address) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                ResponseJson(serde_json::json!({
+                    "error": e.to_string()
+                })),
+            ));
+        }
+    }
+
+    let views = if let Some(address) = params.address.as_deref() {
+        nozy::transaction_history::collect_received_views_for_deposit_address(
             current_height,
-            wallet,
-        ),
-        None => collect_wallet_transaction_views(current_height),
+            address,
+        )
+    } else {
+        match wallet.as_ref() {
+            Some(wallet) => {
+                nozy::transaction_history::collect_wallet_transaction_views_with_wallet(
+                    current_height,
+                    wallet,
+                )
+            }
+            None => collect_wallet_transaction_views(current_height),
+        }
     }
     .map_err(|e| {
         (
@@ -1234,6 +1349,11 @@ pub async fn get_transaction_history(
                     .as_deref()
                     .is_none_or(|addr| !addr.contains(recipient))
                 {
+                    return false;
+                }
+            }
+            if let Some(ref address) = params.address {
+                if !nozy::deposit_addresses::history_view_matches_deposit_address(tx, address) {
                     return false;
                 }
             }

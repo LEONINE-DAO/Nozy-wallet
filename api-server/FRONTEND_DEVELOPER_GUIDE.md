@@ -88,6 +88,20 @@ Body: { password?: string }
 // Response: { address: string }
 ```
 
+#### New diversified deposit address
+```javascript
+POST /api/address/new
+// Alias: POST /api/generate/new_address
+Body: { password?: string, account?: number, label?: string }
+// Response: { address: string, account: number, diversifier_index: number, label?: string }
+```
+
+#### List issued deposit addresses
+```javascript
+GET /api/address/list
+// Response: { addresses: [...], total: number }
+```
+
 ### Balance
 
 #### Get Balance
@@ -151,7 +165,9 @@ GET /api/transaction/fee-estimate
 #### Get Transaction History
 ```javascript
 GET /api/transaction/history
-// Response: Array of transaction objects
+GET /api/transaction/history?address=<shielded_address>
+// Response: { transactions: [...], total: number }
+// `address` keeps received deposits paid to that diversified unified address.
 ```
 
 #### Get Transaction by ID

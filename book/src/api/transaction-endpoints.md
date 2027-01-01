@@ -33,8 +33,16 @@ Use Zebrad `getrawtransaction` or explorer; optional CLI `check-confirmations`.
 
 ## History
 
-Local sent tx list may be exposed in extended API builds — check handlers. Desktop uses Tauri `get_transaction_history`.
+`GET /api/transaction/history` returns sent and received rows for this wallet.
 
-CLI: `nozy history`.
+Filter deposits to one diversified address:
+
+```
+GET /api/transaction/history?address=<shielded_address>
+```
+
+Each received row includes `deposit_address` and `my_addresses` as unified addresses. A memo is optional; the address identifies the deposit. The amount is only the notes paid to that Orchard receiver. A `t1` query is rejected.
+
+CLI: `nozy history` for sends, `nozy history --address <shielded_address>` for deposits to one address.
 
 See [Transaction Commands](../cli/transaction-commands.md).

@@ -12,9 +12,11 @@ NozyWallet uses **Orchard unified addresses** for receiving. Transparent address
 
 ```bash
 nozy receive
+nozy receive --new
+nozy addresses
 ```
 
-Each wallet can derive multiple addresses (account / index) — default flow uses the primary receiving address.
+The default flow uses the primary receiving address (diversifier 0). `nozy receive --new` issues the next diversified address on the same seed. One incoming viewing key detects payments to every diversified address, so a deposit can omit the memo and still be matched to the address that received it.
 
 ## Address book (Contacts)
 

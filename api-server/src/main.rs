@@ -266,6 +266,12 @@ async fn main() -> anyhow::Result<()> {
         )
         .route("/api/pilot/metrics", get(handlers::get_pilot_metrics))
         .route("/api/address/generate", post(handlers::generate_address))
+        .route("/api/address/new", post(handlers::new_deposit_address))
+        .route(
+            "/api/generate/new_address",
+            post(handlers::new_deposit_address),
+        )
+        .route("/api/address/list", get(handlers::list_deposit_addresses))
         .route("/api/balance", get(handlers::get_balance))
         .route("/api/sync", post(handlers::sync_wallet))
         .route("/api/transaction/send", post(handlers::send_transaction))

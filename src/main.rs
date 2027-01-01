@@ -163,7 +163,17 @@ pub enum Commands {
     Restore,
 
     #[command(about = "Generate a new shielded Orchard address for receiving ZEC")]
-    Receive,
+    Receive {
+        /// Issue the next diversified address on this seed instead of the default receive address.
+        #[arg(long)]
+        new: bool,
+        /// Optional local label stored with a newly issued address.
+        #[arg(long)]
+        label: Option<String>,
+        /// Orchard account. Default receive uses account 0. `--new` uses the active Personal/Business role.
+        #[arg(long)]
+        account: Option<u32>,
+    },
 
     #[command(about = "Scan the blockchain for transactions to your wallet addresses")]
     Sync {
@@ -347,7 +357,18 @@ Requires Ironwood notes with witnesses. See docs/reference/NU7_COINHOLDER_VOTE.m
     Analytics,
 
     #[command(about = "Display transaction history")]
-    History,
+    History {
+        /// Show received deposits paid to this diversified shielded address.
+        #[arg(long)]
+        address: Option<String>,
+    },
+
+    #[command(about = "List diversified deposit addresses issued by this wallet")]
+    Addresses {
+        /// Orchard account filter. Omit to list every issued account.
+        #[arg(long)]
+        account: Option<u32>,
+    },
 
     #[command(about = "Check confirmation status of a transaction")]
     CheckConfirmations {
@@ -1265,21 +1286,57 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
             println!("✅ Wallet restored and saved.");
         }
 
-        Commands::Receive => {
+        Commands::Receive {
+            new,
+            label,
+            account,
+        } => {
             let (wallet, _storage) = load_wallet().await?;
             let network = network_type_from_config(&config.network);
-
-            match wallet.generate_orchard_address(0, 0, network) {
-                Ok(address) => {
-                    println!("Your wallet address:");
-                    println!("{}", address);
-                    println!("\n💡 Share this address to receive ZEC.");
-                    println!("   After a deposit confirms on-chain, run:");
-                    println!("     nozy sync");
-                    println!("   Sync scans from the last height through the current chain tip.");
+            if new {
+                let account = account.unwrap_or_else(|| config.active_orchard_account());
+                match nozy::deposit_addresses::issue_next_deposit_address(
+                    &wallet, account, network, label,
+                ) {
+                    Ok(issued) => {
+                        println!("Your diversified deposit address:");
+                        println!("{}", issued.address);
+                        println!(
+                            "   Account {}  diversifier {}",
+                            issued.account, issued.diversifier_index
+                        );
+                        if let Some(label) = issued.label {
+                            println!("   Label: {label}");
+                        }
+                        println!("\n💡 Share this address to receive ZEC. A memo is optional.");
+                        println!("   After a deposit confirms on-chain, run:");
+                        println!("     nozy sync");
+                        println!("     nozy history --address {}", issued.address);
+                    }
+                    Err(e) => {
+                        println!("❌ Failed to issue deposit address: {}", e);
+                    }
                 }
-                Err(e) => {
-                    println!("❌ Failed to generate address: {}", e);
+            } else {
+                let account = account.unwrap_or(0);
+                match wallet.generate_orchard_address(account, 0, network) {
+                    Ok(address) => {
+                        let _ = nozy::deposit_addresses::ensure_default_deposit_address(
+                            &wallet, account, network,
+                        );
+                        println!("Your wallet address:");
+                        println!("{}", address);
+                        println!("\n💡 Share this address to receive ZEC.");
+                        println!("   After a deposit confirms on-chain, run:");
+                        println!("     nozy sync");
+                        println!(
+                            "   Sync scans from the last height through the current chain tip."
+                        );
+                        println!("   For a fresh diversified address: nozy receive --new");
+                    }
+                    Err(e) => {
+                        println!("❌ Failed to generate address: {}", e);
+                    }
                 }
             }
         }
@@ -2912,9 +2969,85 @@ async fn execute_command(_command: Commands, mut config: nozy::WalletConfig) -> 
             }
         }
 
-        Commands::History => {
+        Commands::Addresses { account } => {
+            let (wallet, _storage) = load_wallet().await?;
+            let network = network_type_from_config(&config.network);
+            let active = account.unwrap_or_else(|| config.active_orchard_account());
+            let _ =
+                nozy::deposit_addresses::ensure_default_deposit_address(&wallet, active, network);
+            match nozy::deposit_addresses::list_deposit_addresses(account) {
+                Ok(addresses) if addresses.is_empty() => {
+                    println!("No diversified deposit addresses issued yet.");
+                    println!("Run `nozy receive --new` to issue one.");
+                }
+                Ok(addresses) => {
+                    println!("📬 Diversified deposit addresses ({})", addresses.len());
+                    println!("{}", "=".repeat(80));
+                    for issued in addresses {
+                        println!("{}", issued.address);
+                        println!(
+                            "   Account {}  diversifier {}  issued {}",
+                            issued.account, issued.diversifier_index, issued.created_at
+                        );
+                        if let Some(label) = issued.label {
+                            println!("   Label: {label}");
+                        }
+                    }
+                }
+                Err(e) => println!("❌ Failed to list deposit addresses: {e}"),
+            }
+        }
+
+        Commands::History { address } => {
             use nozy::load_config;
             use nozy::transaction_history::SentTransactionStorage;
+
+            if let Some(address) = address {
+                if let Err(e) =
+                    nozy::deposit_addresses::orchard_receiver_for_deposit_query(&address)
+                {
+                    println!("❌ {e}");
+                    return Ok(());
+                }
+                let config = load_config();
+                let zebra_client = ZebraClient::from_config(&config);
+                let current_height = zebra_client.get_block_count().await.unwrap_or(0);
+                match nozy::transaction_history::collect_received_views_for_deposit_address(
+                    current_height,
+                    &address,
+                ) {
+                    Ok(deposits) => {
+                        if deposits.is_empty() {
+                            println!("No deposits found for that address.");
+                            println!("Sync first with `nozy sync` if a payment just arrived.");
+                        } else {
+                            println!(
+                                "📜 Deposits to {} ({} transactions)",
+                                address,
+                                deposits.len()
+                            );
+                            println!("{}", "=".repeat(80));
+                            for (i, tx) in deposits.iter().enumerate() {
+                                println!("\n{}. {}", i + 1, tx.txid);
+                                println!("   Amount: {:.8} ZEC", tx.amount_zec());
+                                if let Some(height) = tx.block_height {
+                                    println!(
+                                        "   Block: {} ({} confirmations)",
+                                        height, tx.confirmations
+                                    );
+                                }
+                                if let Some(memo) = &tx.memo {
+                                    if !memo.trim().is_empty() {
+                                        println!("   Memo: {memo}");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => println!("❌ Failed to load deposit history: {e}"),
+                }
+                return Ok(());
+            }
 
             let config = load_config();
             let zebra_client = ZebraClient::from_config(&config);

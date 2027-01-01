@@ -67,7 +67,10 @@ cargo watch -x run
 - `POST /api/wallet/unlock` - Unlock wallet with password
 
 ### Address Endpoints
-- `POST /api/address/generate` - Generate new address
+- `POST /api/address/generate` - Default receive address (diversifier 0)
+- `POST /api/address/new` - Issue the next diversified deposit address (`POST /api/generate/new_address` is the same handler)
+- `GET /api/address/list` - List issued deposit addresses
+- `GET /api/transaction/history?address=<shielded_address>` - Deposits paid to one diversified address
 
 ### Balance Endpoints
 - `GET /api/balance` - Get wallet balance
